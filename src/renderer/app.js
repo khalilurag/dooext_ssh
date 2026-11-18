@@ -2192,9 +2192,24 @@ function openUserPanel(server, name) {
           return toast(result.error, 'bad');
         }
         closeModal();
-        toast(wantsAdmin ? `${name} is now an administrator.` : `${name} is now a standard account.`, 'ok');
         await loadServerTab();
-        return undefined;
+        // The reloaded list is the answer, not the reply: a change that did not
+        // land used to close this panel with a cheerful toast while the account
+        // could still run commands as root.
+        const fresh = accountByName(name);
+        if (fresh && Boolean(fresh.sudo) !== wantsAdmin) {
+          return toast(
+            `The server still reports ${name} as ${fresh.sudo ? 'an administrator' : 'a standard account'}. Check /etc/group on the server.`,
+            'bad',
+          );
+        }
+        if (result.already) {
+          return toast(
+            wantsAdmin ? `${name} already was an administrator.` : `${name} already had no administrator access.`,
+            'ok',
+          );
+        }
+        return toast(wantsAdmin ? `${name} is now an administrator.` : `${name} is now a standard account.`, 'ok');
       });
       return undefined;
     });

@@ -4,6 +4,7 @@ const ssh = require('./ssh');
 const servers = require('./servers');
 const parse = require('./lib/accounts-parse');
 const systemParse = require('./lib/system-parse');
+const sudoPlan = require('./lib/sudo-plan');
 // Account parsing is defined in accounts-parse.js but it relies on the shared
 // sections() helper from system-parse.js.
 
@@ -461,17 +462,52 @@ async function removeMember(server, { group, name } = {}) {
 
 /* ---------------- sudo ---------------- */
 
+/**
+ * Both groups root can come from, in one round trip. A server can have either
+ * or both: Ubuntu ships `sudo`, older Debian hands used `admin`, and an account
+ * in the second one is every bit as privileged as the first.
+ */
+async function privilegeGroups(server) {
+  const result = await ssh.run(server, 'getent group sudo; getent group admin', { timeoutMs: 20000 });
+  return sudoPlan.parseGroupLines(result.stdout);
+}
+
+/**
+ * `/etc/sudoers.d/<user>` grants its own privilege, apart from any group.
+ * Returns null when the question could not be asked (no root), which is not the
+ * same as "there is no file": guessing here would report a demotion that never
+ * happened.
+ */
+async function sudoDropIn(server, user) {
+  const path = `/etc/sudoers.d/${user}`;
+  const result = await elevated(server, `test -f ${ssh.shellQuote(path)} && echo yes || echo no`, { timeoutMs: 20000 });
+  if (/\byes\b/.test(result.stdout)) return true;
+  if (/\bno\b/.test(result.stdout)) return false;
+  return null;
+}
+
 async function grantSudo(server, name) {
   const user = String(name || '').trim();
   if (!USERNAME_RE.test(user)) return { ok: false, error: 'That is not a username.' };
-  const groups = await ssh.run(server, "getent group sudo || getent group admin", { timeoutMs: 20000 });
-  const group = (groups.stdout.split(':')[0] || '').trim() || 'sudo';
-  const listed = (groups.stdout.split(':')[3] || '').split(',').filter(Boolean);
-  if (listed.includes(user)) return { ok: true, name: user, group, already: true };
 
-  const result = await elevated(server, `usermod -aG ${ssh.shellQuote(group)} ${ssh.shellQuote(user)}`, { timeoutMs: 30000 });
+  const wanted = sudoPlan.planGrant({ groups: await privilegeGroups(server), user });
+  if (!wanted.ok) return wanted;
+  if (!wanted.changed) return { ok: true, name: user, group: wanted.group, already: true };
+
+  const result = await elevated(
+    server,
+    `usermod -aG ${ssh.shellQuote(wanted.group)} ${ssh.shellQuote(user)}`,
+    { timeoutMs: 30000 },
+  );
   if (result.code !== 0) return { ok: false, error: elevationError(result) };
-  return { ok: true, name: user, group };
+
+  // usermod can answer 0 and still leave the account where it was (a read-only
+  // /etc, a group file replaced underneath). Ask the server, not the exit code.
+  const after = sudoPlan.planGrant({ groups: await privilegeGroups(server), user });
+  if (after.changed) {
+    return { ok: false, error: `${user} is still not in ${wanted.group} after the change. Check /etc/group on the server.` };
+  }
+  return { ok: true, name: user, group: wanted.group };
 }
 
 async function revokeSudo(server, name) {
@@ -481,27 +517,46 @@ async function revokeSudo(server, name) {
   const selfReason = await guardSelf(server, user, 'revoke-sudo', `Removing sudo from ${user}`);
   if (selfReason) return { ok: false, error: selfReason };
 
-  const groups = await ssh.run(server, "getent group sudo || getent group admin", { timeoutMs: 20000 });
-  const group = (groups.stdout.split(':')[0] || '').trim() || 'sudo';
-  const listed = (groups.stdout.split(':')[3] || '').split(',').filter(Boolean);
-  if (listed.length <= 1 && listed.includes(user)) {
-    return { ok: false, error: `${group} would be left with no members — sudo access would be lost.` };
+  const before = await privilegeGroups(server);
+  const dropInPath = `/etc/sudoers.d/${user}`;
+  const dropIn = await sudoDropIn(server, user);
+  if (dropIn === null) {
+    return { ok: false, error: 'Reading /etc/sudoers.d needs root. Save the sudo password for this server in Settings → Servers.' };
   }
+  const wanted = sudoPlan.planRevoke({ groups: before, user, dropIn });
+  if (!wanted.ok) return wanted;
+  // Nothing on the server gives this account root. Reporting a completed
+  // demotion here was the silent failure the account panel used to show.
+  if (!wanted.changed) return { ok: true, name: user, already: true, changed: false, group: before[0] ? before[0].name : 'sudo' };
 
-  if (listed.includes(user)) {
-    const result = await elevated(server, `gpasswd -d ${ssh.shellQuote(user)} ${ssh.shellQuote(group)}`, { timeoutMs: 30000 });
+  const quote = ssh.shellQuote.bind(ssh);
+  for (const group of wanted.groups) {
+    const result = await elevated(server, `gpasswd -d ${quote(user)} ${quote(group)}`, { timeoutMs: 30000 });
     if (result.code !== 0) return { ok: false, error: elevationError(result) };
   }
-
-  // A drop-in file carries its own privilege, so removing group membership
-  // alone would leave the account able to sudo.
-  const dropIn = `/etc/sudoers.d/${user}`;
-  const hasFile = await elevated(server, `test -f ${ssh.shellQuote(dropIn)} && echo yes || echo no`, { timeoutMs: 20000 });
-  if (hasFile.stdout.includes('yes')) {
-    const removed = await elevated(server, `rm -f ${ssh.shellQuote(dropIn)} && visudo -c`, { timeoutMs: 30000 });
-    if (removed.code !== 0) return { ok: false, error: `The group was changed but ${dropIn} could not be removed: ${reason(removed)}` };
+  if (wanted.dropIn) {
+    const removed = await elevated(server, `rm -f ${quote(dropInPath)} && visudo -c`, { timeoutMs: 30000 });
+    if (removed.code !== 0) {
+      return { ok: false, error: `The group membership was changed but ${dropInPath} could not be removed: ${reason(removed)}` };
+    }
   }
-  return { ok: true, name: user, group };
+
+  // Verify instead of trusting the exit code: a write that did not land would
+  // otherwise leave the interface promising a standard account that can still
+  // run anything as root.
+  const left = await sudoDropIn(server, user);
+  const still = sudoPlan.holdsPrivilege({
+    groups: await privilegeGroups(server),
+    user,
+    dropIn: left === true || left === null,
+  });
+  if (still) {
+    return {
+      ok: false,
+      error: `${user} still has root access after the change. Look at /etc/group and /etc/sudoers.d on the server.`,
+    };
+  }
+  return { ok: true, name: user, groups: wanted.groups, changed: true };
 }
 
 async function validateSudoers(server) {
