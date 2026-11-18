@@ -11,9 +11,12 @@ import { FitAddon } from '../../node_modules/@xterm/addon-fit/lib/addon-fit.mjs'
 // that are only about markup live in lib/, components/, views/ and actions/.
 import { esc, renderRegion } from './lib/dom.js';
 import { createToaster } from './components/toast.js';
+import { icon } from './components/icons.js';
 import { hasAction, runAction } from './actions.js';
 import { registerNavigationActions } from './actions/navigation.js';
 import { consoleBody } from './views/console.js';
+// The theme is applied from the token sheet, before anything is painted.
+import { initTheme } from './lib/theme.js';
 
 /**
  * Renderer. Talks to the main process only through window.dooext (preload).
@@ -141,7 +144,7 @@ registerNavigationActions(serverApp);
 function applySidebar() {
   const collapsed = Boolean(state.sidebarCollapsed);
   els.app.classList.toggle('collapsed', collapsed);
-  els.sidebarToggle.textContent = collapsed ? '›' : '‹';
+  els.sidebarToggle.innerHTML = icon(collapsed ? 'chevron-right' : 'chevron-left', { size: 14 });
   els.sidebarToggle.title = collapsed ? 'Expand the sidebar' : 'Collapse the sidebar';
   els.sidebarToggle.setAttribute('aria-label', els.sidebarToggle.title);
 }
@@ -324,9 +327,9 @@ function renderMain() {
       <button class="btn primary" data-act="open-site" ${busy('open-site') ? 'disabled' : ''}>${busy('open-site') ? '<span class="spinner"></span> Preparing' : 'Open Site'}</button>
       <button class="btn" data-act="share-app" title="Get the address other people on this network can open">Share</button>
       ${busy('open-site') ? `<span class="busy" data-progress>${esc(state.progress?.message || 'Preparing the database…')}</span>` : ''}
-      <button class="btn icon" data-act="restart" title="Restart containers" ${busy('restart') ? 'disabled' : ''}>${busy('restart') ? '<span class="spinner"></span>' : '⟳'}</button>
+      <button class="btn icon-only" data-act="restart" title="Restart containers" aria-label="Restart containers" ${busy('restart') ? 'disabled' : ''}>${busy('restart') ? '<span class="spinner"></span>' : icon('refresh')}</button>
       <button class="btn" data-act="start" ${running || busy('start') ? 'disabled' : ''}>${busy('start') ? '<span class="spinner"></span> Starting' : 'Start'}</button>
-      <button class="btn stop" data-act="stop" ${running || busy('stop') ? 'disabled' : ''}>■ Stop</button>
+      <button class="btn stop" data-act="stop" ${running || busy('stop') ? 'disabled' : ''}>${icon('stop', { size: 12 })} Stop</button>
       <span class="spacer"></span>
       <button class="btn" data-act="vscode">Open in VS Code</button>
       <button class="btn danger" data-act="remove" title="Delete this application">Delete</button>
@@ -431,7 +434,7 @@ function renderNotices(current) {
     blocks.push(`
       <div class="notice bad">
         <h3>Docker is not available</h3>
-        <p>${esc(state.info.docker.error || 'Docker Desktop is not running.')} Start Docker Desktop, then press ⟳.</p>
+        <p>${esc(state.info.docker.error || 'Docker Desktop is not running.')} Start Docker Desktop, then press Refresh.</p>
         <div class="actions"><button class="btn" data-act="recheck-docker">Check again</button></div>
       </div>`);
   }
@@ -562,7 +565,7 @@ function renderDatabaseTab(current) {
     current.kind === 'remote' ? (tunnelPort ? `http://localhost:${tunnelPort}` : '') : current.siteUrl || current.localUrl || '';
   return `
     <h3>Odoo sign-in</h3>
-    <p class="busy" style="max-width:640px;line-height:1.55">This is the account dooext created <em>inside Odoo</em> — the one the site asks for. The PostgreSQL user further down is a different thing and cannot sign in to Odoo.</p>
+    <p class="busy measure">This is the account dooext created <em>inside Odoo</em> — the one the site asks for. The PostgreSQL user further down is a different thing and cannot sign in to Odoo.</p>
     <div class="rows">
       <div class="label">Login</div>
       <div class="value"><span class="text mono">${esc(login)}</span>${copyBtn(login)}</div>
@@ -580,8 +583,8 @@ function renderDatabaseTab(current) {
       <div class="value"><button class="btn" data-act="open-shell">Open Shell</button><button class="btn" data-act="recheck-site">Refresh</button></div>
     </div>
 
-    <h3 style="margin-top:28px">PostgreSQL</h3>
-    <p class="busy" style="max-width:640px;line-height:1.55">The database server behind Odoo, for psql/DBeaver/pgAdmin. Odoo itself created the database listed above with these credentials.</p>
+    <h3 class="mt-28">PostgreSQL</h3>
+    <p class="busy measure">The database server behind Odoo, for psql/DBeaver/pgAdmin. Odoo itself created the database listed above with these credentials.</p>
     <div class="rows">
       <div class="label">Image</div>
       <div class="value"><span class="text mono">${esc(current.dbImage || 'postgres:latest')}</span></div>
@@ -602,16 +605,16 @@ function renderDatabaseTab(current) {
       <div class="value"><span class="text mono">${esc(creds.dsn)}</span>${copyBtn(creds.dsn)}</div>
     </div>
 
-    <h3 style="margin-top:28px">Create the Odoo database</h3>
-    <p class="busy" style="max-width:640px;line-height:1.55">Same form Odoo shows on the site, but filled in from this project — the master password comes from <code>config/odoo.conf</code>. dooext does this automatically when you create a project; use it here to add a database to an imported project or to reinstall a dropped one.</p>
-    <div class="form-grid" style="max-width:640px">
+    <h3 class="mt-28">Create the Odoo database</h3>
+    <p class="busy measure">Same form Odoo shows on the site, but filled in from this project — the master password comes from <code>config/odoo.conf</code>. dooext does this automatically when you create a project; use it here to add a database to an imported project or to reinstall a dropped one.</p>
+    <div class="form-grid max-640">
       <div class="field"><label for="db-name">Database name</label><input id="db-name" value="${esc(odoo.database || current.name)}" /></div>
       <div class="field"><label for="db-login">Admin email / login</label><input id="db-login" value="${esc(login)}" /></div>
       <div class="field"><label for="db-password">Admin password</label><input id="db-password" type="text" value="${esc(password)}" /><span class="hint">Change it after signing in.</span></div>
       <div class="field"><label for="db-country">Country</label><select id="db-country">${countryOptions(odoo.countryCode || 'US')}</select><span class="hint">Required by Odoo.</span></div>
     </div>
     <label class="checkbox"><input type="checkbox" id="db-demo" /> Install demo data (products, customers, sample records)</label>
-    <div style="display:flex;gap:10px;align-items:center;margin:6px 0 40px">
+    <div class="row-center-40">
       <button class="btn primary" data-act="submit-db" ${state.busy.has('create-db') ? 'disabled' : ''}>${state.busy.has('create-db') ? '<span class="spinner"></span> Creating… (this takes 30-90s)' : 'Create database'}</button>
       <span class="busy" id="db-status"></span>
     </div>`;
@@ -629,7 +632,7 @@ function renderLogsTab(current) {
         <option value="web"${state.logs.which === 'web' ? ' selected' : ''}>web (${esc(current.webContainer)})</option>
         <option value="db"${state.logs.which === 'db' ? ' selected' : ''}>db (${esc(current.dbContainer)})</option>
       </select>
-      <label class="checkbox" style="margin:0"><input type="checkbox" id="logs-auto" ${state.logs.auto ? 'checked' : ''} /> Auto refresh</label>
+      <label class="checkbox m-0"><input type="checkbox" id="logs-auto" ${state.logs.auto ? 'checked' : ''} /> Auto refresh</label>
       <button class="btn" data-act="reload-logs">Reload</button>
       <span class="busy">${esc((state.logs.text || '').split('\n').length ? `${(state.logs.text || '').split('\n').length} lines` : '')}</span>
     </div>
@@ -793,7 +796,7 @@ async function onAction(action) {
     case 'add-hosts': {
       const result = await api.addHostsEntry(current.name);
       if (result.ok) toast(result.already ? 'Hosts entry already present.' : `Added ${current.domain} to the hosts file.`, 'ok');
-      else if (result.needsElevation) toast('Approve the Windows administrator prompt, then press ⟳.', 'warn');
+      else if (result.needsElevation) toast('Approve the Windows administrator prompt, then press Refresh.', 'warn');
       else toast(result.error, 'bad');
       return refreshProjects();
     }
@@ -954,8 +957,8 @@ function newProjectModal() {
         <div class="field"><label for="new-db">PostgreSQL image</label><select id="new-db">${options(versions.db)}</select></div>
       </div>
 
-      <h4 style="margin:20px 0 6px">Odoo database</h4>
-      <p class="hint" style="margin:0 0 12px;max-width:560px">dooext starts the stack and installs this database for you, so "Open Site" lands on a login page. These are the credentials you sign in with. Country is required by Odoo.</p>
+      <h4 class="stack-20">Odoo database</h4>
+      <p class="hint stack-12 measure-narrow">dooext starts the stack and installs this database for you, so "Open Site" lands on a login page. These are the credentials you sign in with. Country is required by Odoo.</p>
       <div class="form-grid">
         <div class="field"><label for="new-login">Admin login</label><input id="new-login" value="admin" autocomplete="off" /></div>
         <div class="field"><label for="new-password">Admin password</label><input id="new-password" type="text" value="admin" autocomplete="off" /></div>
@@ -1101,13 +1104,13 @@ function renderSettingsMain() {
     </div>
 
     <h3 class="section-title">Servers <span class="chip">${servers.length}</span></h3>
-    <p class="busy" style="margin:0 0 10px">Remote applications run on these machines through the OpenSSH client that ships with Windows. Sign-in is by key; a sudo password, if you save one, is encrypted by Windows.</p>
+    <p class="busy stack-10">Remote applications run on these machines through the OpenSSH client that ships with Windows. Sign-in is by key; a sudo password, if you save one, is encrypted by Windows.</p>
     ${state.serverForm ? serverFormBody(serverFormExisting()) : ''}
     ${serverTable}
     ${
       state.serverForm
         ? ''
-        : '<div class="logs-bar" style="margin-top:12px"><button class="btn primary" data-set="add-server">Add server</button></div>'
+        : '<div class="logs-bar mt-12"><button class="btn primary" data-set="add-server">Add server</button></div>'
     }
 
     <h3 class="section-title">Server facts</h3>
@@ -1727,7 +1730,7 @@ function renderServerMain() {
             }</button>`
           : ''
       }
-      <button class="btn" data-sact="refresh" ${pending ? 'disabled' : ''}>${pending ? '<span class="spinner"></span> Reading' : '⟳ Refresh'}</button>
+      <button class="btn" data-sact="refresh" ${pending ? 'disabled' : ''}>${pending ? '<span class="spinner"></span> Reading' : `${icon('refresh')} Refresh`}</button>
       <button class="btn" data-sact="close">Close</button>
     </div>
 
@@ -1775,7 +1778,7 @@ function renderServerBody(server, tab) {
       </div>`;
   }
   if (!data[tab]) {
-    return `<p class="busy" style="display:flex;gap:8px;align-items:center"><span class="spinner"></span> Asking ${esc(server.host)}…</p>`;
+    return `<p class="busy row-center"><span class="spinner"></span> Asking ${esc(server.host)}…</p>`;
   }
   if (tab === 'overview') return serverOverviewBody(data.overview);
   if (tab === 'system') return serverSystemBody(data.system);
@@ -1929,8 +1932,8 @@ function serverSystemBody(result) {
       <div class="value"><span class="text">${esc(uptime)}</span>${facts.bootedAt ? `<span class="chip">booted ${esc(facts.bootedAt)}</span>` : ''}</div>
     </div>
 
-    <h3 style="margin-top:28px">Power</h3>
-    <p class="busy" style="max-width:640px;line-height:1.55">Both actions stop every container and service on this server, and the connection drops immediately. dooext cannot tell you when the machine is back.</p>
+    <h3 class="mt-28">Power</h3>
+    <p class="busy measure">Both actions stop every container and service on this server, and the connection drops immediately. dooext cannot tell you when the machine is back.</p>
     <div class="actions">
       <button class="btn" data-sact="power" data-do="reboot">Reboot server</button>
       <button class="btn danger" data-sact="power" data-do="shutdown">Shut down server</button>
@@ -2033,7 +2036,7 @@ function serverUsersBody(result) {
         <button class="btn" data-sact="sudo-validate">Validate sudoers</button>
         <span class="busy">${(sudo.nopasswd || []).length ? `NOPASSWD: ${esc(sudo.nopasswd.join(', '))}` : 'no NOPASSWD rules'}</span>
       </div>
-      <p class="busy" style="margin:0 0 10px;max-width:720px">An administrator is an account in the ${esc(
+      <p class="busy stack-10 measure-wide">An administrator is an account in the ${esc(
         sudo.group || 'sudo',
       )} group, or one with its own entry in /etc/sudoers.d — which is why an account can be listed here without the group.</p>
       <div class="table-wrap">
@@ -2051,7 +2054,7 @@ function serverUsersBody(result) {
   ]);
 
   return `
-    <div class="logs-bar" style="margin-bottom:2px">
+    <div class="logs-bar mb-2">
       <span class="busy">Accounts</span>
       <span class="chip">connected as ${esc(data.whoami || '?')}</span>
       <span class="chip ${data.sudoAvailable ? 'ok' : 'warn'}">${data.sudoAvailable ? 'root available' : 'no root — read only'}</span>
@@ -2127,7 +2130,7 @@ function openUserPanel(server, name) {
         </div>
       </div>
 
-      <div class="rows" style="margin-top:8px">
+      <div class="rows mt-8">
         <div class="label">Username</div>
         <div class="value"><span class="mono">${esc(user.name)}</span>${self ? '<span class="chip">this app</span>' : ''}${
           user.system ? '<span class="chip">system account</span>' : ''
@@ -2154,7 +2157,7 @@ function openUserPanel(server, name) {
         <div class="label">Last login</div>
         <div class="value"><span>${esc(user.lastLogin || 'never')}</span></div>
       </div>
-      <p class="busy" style="margin:14px 0 0">Password, SSH keys, locking and deleting live on their own screens, so a wrong click is hard to make.</p>
+      <p class="busy stack-top-14">Password, SSH keys, locking and deleting live on their own screens, so a wrong click is hard to make.</p>
     `,
     footer: `<button class="btn" data-close>Close</button>
       <button class="btn" id="user-do-password">Change password…</button>
@@ -2416,7 +2419,7 @@ async function openKeysModal(server, name) {
     title: `SSH keys — ${name}`,
     description: 'Public keys in this account\u2019s ~/.ssh/authorized_keys on the server.',
     body: `<div class="table-wrap"><table class="grid"><thead><tr><th>Key</th><th>Fingerprint</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="field" style="margin-top:16px"><label for="new-key">Add a public key</label><textarea class="text-input" id="new-key" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… user@host"></textarea></div>`,
+      <div class="field mt-16"><label for="new-key">Add a public key</label><textarea class="text-input" id="new-key" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… user@host"></textarea></div>`,
     footer: '<button class="btn" data-close>Close</button><button class="btn primary" id="do-add-key">Add key</button>',
     wide: true,
   });
@@ -2465,7 +2468,7 @@ async function openGroupModal(server, groupName) {
     title: `Members of ${groupName}`,
     description: 'Group membership on the server (usermod -aG / gpasswd -d).',
     body: `<div class="table-wrap"><table class="grid"><thead><tr><th>Account</th><th></th></tr></thead><tbody>${members}</tbody></table></div>
-      <div class="field" style="margin-top:16px"><label for="member-add">Add a member</label><select id="member-add">${
+      <div class="field mt-16"><label for="member-add">Add a member</label><select id="member-add">${
         candidates || '<option value="">Everyone is already a member</option>'
       }</select></div>`,
     footer: '<button class="btn" data-close>Close</button><button class="btn primary" id="do-add-member">Add member</button>',
@@ -2605,7 +2608,7 @@ function shareSection(containers, options = {}) {
 
   return `
     ${heading}
-    <p class="busy" style="margin:0 0 10px">Anyone on this network can open the addresses marked “on the network”. “Server only” means the port is published on the server’s own 127.0.0.1: nothing outside that machine can open it — press Share to publish it properly.</p>
+    <p class="busy stack-10">Anyone on this network can open the addresses marked “on the network”. “Server only” means the port is published on the server’s own 127.0.0.1: nothing outside that machine can open it — press Share to publish it properly.</p>
     <div class="table-wrap"><table class="grid"><thead><tr><th>Container</th><th>Address</th><th>Reachable from</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 }
 
@@ -2667,12 +2670,12 @@ async function openProjectShare(current) {
       }
       ${
         alternative.length
-          ? `<p class="busy" style="margin:14px 0 6px">Other real addresses on this PC:</p><div class="logs-bar">${alternative
+          ? `<p class="busy stack-14">Other real addresses on this PC:</p><div class="logs-bar">${alternative
               .map((address) => `<button class="btn" data-local-copy="${esc(`http://${address}:${port}`)}">${esc(address)}</button>`)
               .join(' ')}</div>`
           : ''
       }
-      <p class="busy" style="margin-top:14px">Docker publishes this port on every interface of this PC, so the link works as soon as Windows Firewall allows Docker on your private network. The stack keeps running while this app is open; closing it does not stop the containers.</p>`,
+      <p class="busy mt-14">Docker publishes this port on every interface of this PC, so the link works as soon as Windows Firewall allows Docker on your private network. The stack keeps running while this app is open; closing it does not stop the containers.</p>`,
     footer: `${url ? `<button class="btn" data-local-copy="${esc(url)}">Copy link</button><button class="btn primary" data-local-open="${esc(url)}">Open in browser</button>` : ''}<span class="spacer"></span><button class="btn" data-close>Close</button>`,
   });
 
@@ -2738,7 +2741,7 @@ async function openSharePanel(server, container) {
       ${
         share.shared
           ? ''
-          : '<p class="busy" style="margin:0 0 12px">That address answers on the server itself: nothing outside the machine can open the site until the port is published on the network.</p>'
+          : '<p class="busy stack-12">That address answers on the server itself: nothing outside the machine can open the site until the port is published on the network.</p>'
       }
       <div class="logs-bar">
         ${
@@ -2751,15 +2754,15 @@ async function openSharePanel(server, container) {
       </div>
       ${
         share.shared && others.length
-          ? `<p class="busy" style="margin:14px 0 6px">Other addresses on this machine, if your colleagues reach it by one of them:</p><div class="logs-bar">${others
+          ? `<p class="busy stack-14">Other addresses on this machine, if your colleagues reach it by one of them:</p><div class="logs-bar">${others
               .map((address) => `<button class="btn" data-copy="http://${esc(address)}:${esc(String(share.hostPort))}">${esc(address)}</button>`)
               .join(' ')}</div>`
           : ''
       }
       ${
         share.shared
-          ? '<p class="busy" style="margin-top:14px">The container is published on every interface, so the link above works from any machine on this network. It keeps running after this app closes; a reboot brings it back only if the restart policy is <span class="mono">always</span> or <span class="mono">unless-stopped</span>.</p>'
-          : '<p class="busy" style="margin-top:14px">Publishing changes the port mapping in this project’s <span class="mono">' +
+          ? '<p class="busy mt-14">The container is published on every interface, so the link above works from any machine on this network. It keeps running after this app closes; a reboot brings it back only if the restart policy is <span class="mono">always</span> or <span class="mono">unless-stopped</span>.</p>'
+          : '<p class="busy mt-14">Publishing changes the port mapping in this project’s <span class="mono">' +
             esc(share.composeFile || 'docker-compose.yml') +
             '</span> and restarts the web container (a few seconds of downtime; the database keeps running). A backup of the file is written first, and Stop sharing puts it back.</p>'
       }`,
@@ -2867,7 +2870,7 @@ function dockerSize(bytes) {
  * the four rows are asked for.
  */
 function dockerUsageTable(usage) {
-  if (!usage.length) return '<p class="busy" style="margin:0">The daemon did not report its disk usage.</p>';
+  if (!usage.length) return '<p class="busy m-0">The daemon did not report its disk usage.</p>';
 
   const rows = usage
     .map((entry) => {
@@ -2885,7 +2888,7 @@ function dockerUsageTable(usage) {
   const totalFree = usage.reduce((sum, entry) => sum + bytesFromDockerSize(entry.reclaimable), 0);
 
   return `
-    <p class="busy" style="margin:0 0 6px">Reclaimable is what nothing references, so it can be pruned.</p>
+    <p class="busy stack-6">Reclaimable is what nothing references, so it can be pruned.</p>
     <div class="table-wrap"><table class="grid" id="docker-usage">
       <thead><tr><th>Object</th><th class="num">Count</th><th class="num">Size</th><th class="num">Reclaimable</th></tr></thead>
       <tbody>${rows}
@@ -3008,7 +3011,7 @@ function serverDockerBody(result) {
         <button class="btn" data-sact="docker-prune" data-target="networks">Unused networks</button>
         <button class="btn" data-sact="docker-prune" data-target="builder">Build cache</button>
       </div>
-      <p class="busy" style="margin:8px 0 0">${
+      <p class="busy stack-top-8">${
         storeError || (store && store.error)
           ? esc(storeError || store.error)
           : 'Only unused objects are removed — running containers and the images they use are kept.'
@@ -3039,15 +3042,15 @@ function serverDockerBody(result) {
         </summary>
         ${dockerUsageTable(usage)}
       </details>`
-    : '<p class="busy" style="margin:0 0 12px">Disk use: the daemon did not report it.</p>';
+    : '<p class="busy stack-12">Disk use: the daemon did not report it.</p>';
 
   return `
-    <div class="rows" style="margin-bottom:12px">
+    <div class="rows mb-12">
       <div class="label">Engine</div>
       <div class="value">${dockerRow((store && store.engine) || info.docker, info.compose)}</div>
     </div>
     ${disk}
-    <div style="height:12px"></div>
+    <div class="h-12"></div>
     ${strip}
 
     ${panels[view] || ''}`;
@@ -3072,7 +3075,7 @@ function scheduleSection(result, sources) {
         <span class="spacer"></span>
         <button class="btn danger" data-sact="backup-schedule-clear">Remove schedule</button>
       </div>`
-    : '<p class="busy" style="margin:0 0 10px">No scheduled backup: nothing is dumped while this window is closed.</p>';
+    : '<p class="busy stack-10">No scheduled backup: nothing is dumped while this window is closed.</p>';
 
   if (!databases.length) return `${status}<p class="busy">A schedule needs a database to dump, and none is reachable right now.</p>`;
 
@@ -3100,7 +3103,7 @@ function scheduleSection(result, sources) {
       <select id="schedule-keep">${keep}</select>
       <button class="btn primary" data-sact="backup-schedule-set">${installed ? 'Change schedule' : 'Schedule a daily backup'}</button>
     </div>
-    <p class="busy" style="margin:0">Runs pg_dump inside the container, gzips the dump into the backup folder and deletes scheduled dumps older than the kept days. Manual backups are never deleted. Needs root on the server.</p>`;
+    <p class="busy m-0">Runs pg_dump inside the container, gzips the dump into the backup folder and deletes scheduled dumps older than the kept days. Manual backups are never deleted. Needs root on the server.</p>`;
 }
 
 function serverBackupsBody(result) {
@@ -3156,10 +3159,10 @@ function serverBackupsBody(result) {
     schedule: scheduleSection(result, sources),
     folders: `
       <div class="logs-bar">
-        <input class="text-input" id="backup-path" placeholder="/home/unfadmin/dooext/testodoo6/addons" autocomplete="off" spellcheck="false" style="min-width:340px" />
+        <input class="text-input min-340" id="backup-path" placeholder="/home/unfadmin/dooext/testodoo6/addons" autocomplete="off" spellcheck="false" />
         <button class="btn" data-sact="backup-create" data-kind="folder-path">Back up this folder</button>
       </div>
-      <p class="busy" style="margin:0 0 8px">Folders the containers mount — where Odoo's filestore, config and addons live:</p>
+      <p class="busy stack-8">Folders the containers mount — where Odoo's filestore, config and addons live:</p>
       <div class="logs-bar">${folderChips || '<span class="busy">No bind mounts reported by the containers.</span>'}</div>`,
     backups: `${list.error ? `<div class="notice bad"><p>${esc(list.error)}</p></div>` : ''}${
       entries.length
@@ -3177,7 +3180,7 @@ function serverBackupsBody(result) {
   const view = state.subnav.backups;
 
   return `
-    <div class="logs-bar" style="margin-bottom:2px">
+    <div class="logs-bar mb-2">
       <span class="busy">Written on the server, in</span>
       <span class="mono">${esc(location)}</span>
       <span class="spacer"></span>
@@ -3205,14 +3208,14 @@ function containerDetailBody(detail) {
 
   return `
     <div class="logs-bar">
-      <h3 style="margin:0">Logs</h3>
+      <h3 class="m-0">Logs</h3>
       <span class="chip" id="detail-log-state">connecting…</span>
       <span class="spacer"></span>
       <span class="busy">last 200 lines, following</span>
     </div>
     <div class="logs"><pre id="detail-logs">(waiting for the daemon…)</pre></div>
 
-    <div class="rows" style="margin-top:20px">
+    <div class="rows mt-20">
       <div class="label">State</div>
       <div class="value"><span class="chip ${detail.running ? 'ok' : ''}">${esc(detail.status)}</span> <span class="row-note">${esc(state)} · pid ${esc(String(detail.pid || '—'))}</span></div>
       <div class="label">Container</div>
@@ -3245,7 +3248,7 @@ function containerDetailBody(detail) {
       <button class="btn primary" id="detail-exec-run">Run</button>
       <span class="busy" id="detail-exec-state">/bin/sh -lc, as the container's user</span>
     </div>
-    <div class="logs" style="max-height:200px"><pre id="detail-exec-out">(no command run yet)</pre></div>`
+    <div class="logs max-h-200"><pre id="detail-exec-out">(no command run yet)</pre></div>`
         : '<p class="busy">Start the container to run commands in it.</p>'
     }`;
 }
@@ -3346,7 +3349,7 @@ async function openContainerDetail(server, container) {
     title: detail.name,
     description: `${esc(detail.image)} · ${esc(detail.status)}${detail.composeProject ? ` · compose project ${esc(detail.composeProject)}` : ''}`,
     body: containerDetailBody(detail),
-    footer: `${lifecycle}<button class="btn danger" data-detail-act="remove">Remove</button><span style="flex:1"></span><button class="btn" data-close>Close</button>`,
+    footer: `${lifecycle}<button class="btn danger" data-detail-act="remove">Remove</button><span class="grow"></span><button class="btn" data-close>Close</button>`,
   });
   dialog.querySelector('[data-close]').addEventListener('click', closeModal);
   dialog.querySelectorAll('[data-detail-act]').forEach((node) =>
@@ -3494,18 +3497,18 @@ function serverNetworkBody(result, server) {
       const editable = interfaces.filter((item) => item.physical);
       return `${
         editable.length
-          ? `<p class="busy" style="margin:0 0 10px">A card is configured the way Ubuntu’s Settings does it: DHCP or a manual address, gateway, DNS, MTU, a new name. Every apply reverts by itself after three minutes unless you keep it.</p>`
+          ? `<p class="busy stack-10">A card is configured the way Ubuntu’s Settings does it: DHCP or a manual address, gateway, DNS, MTU, a new name. Every apply reverts by itself after three minutes unless you keep it.</p>`
           : ''
       }<div class="table-wrap"><table class="grid" id="net-interfaces"><thead><tr><th>Interface</th><th>Address</th><th>Method</th><th>State</th><th>Receive</th><th>Send</th><th></th></tr></thead><tbody>${interfaces
         .map((item) => {
           const config = configs[item.name] || null;
           const method = interfaceMethod(item, config);
           return `<tr><td><span class="mono">${esc(item.name)}</span>${
-            item.mac ? `<span class="hint mono" style="display:block">${esc(item.mac)}</span>` : ''
+            item.mac ? `<span class="hint mono block">${esc(item.mac)}</span>` : ''
           }</td><td><span class="mono">${esc(
             item.addresses.join(', ') || '—',
           )}</span></td><td><span class="chip">${esc(method)}</span>${
-            config && config.source ? `<span class="hint" style="display:block">${esc(config.source.split('/').pop())}</span>` : ''
+            config && config.source ? `<span class="hint block">${esc(config.source.split('/').pop())}</span>` : ''
           }</td><td><span class="chip ${item.state === 'up' ? 'ok' : ''}">${esc(item.state || 'unknown')}</span></td><td class="mono">${humanBytes(
             item.rxRate || 0,
           )}/s</td><td class="mono">${humanBytes(item.txRate || 0)}/s</td><td class="row-actions">${
@@ -3535,7 +3538,7 @@ function serverNetworkBody(result, server) {
   const view = state.subnav.network;
 
   return `
-    <div class="logs-bar" style="margin-bottom:2px">
+    <div class="logs-bar mb-2">
       <span class="busy">Firewall</span>
       ${firewallChip}
       ${toggle}
@@ -3647,7 +3650,7 @@ function openInterfacePanel(server, name) {
         )} does not follow the card.</span></div>
       </div>
 
-      <p class="busy" style="margin:16px 0 6px">IPv4</p>
+      <p class="busy stack-16">IPv4</p>
       <div class="form-grid">
         <div class="field"><label for="iface-method4">Method</label><select id="iface-method4">
           <option value="dhcp"${form.ipv4 === 'dhcp' ? ' selected' : ''}>Automatic (DHCP)</option>
@@ -3667,7 +3670,7 @@ function openInterfacePanel(server, name) {
         )}" placeholder="192.168.1.1" autocomplete="off" /></div>
       </div>
 
-      <p class="busy" style="margin:16px 0 6px">IPv6</p>
+      <p class="busy stack-16">IPv6</p>
       <div class="form-grid">
         <div class="field"><label for="iface-method6">Method</label><select id="iface-method6">
           <option value="auto"${form.ipv6 === 'auto' ? ' selected' : ''}>Automatic</option>
@@ -3698,7 +3701,7 @@ function openInterfacePanel(server, name) {
           form.mtu,
         )}" placeholder="leave empty to keep" autocomplete="off" /></div>
       </div>
-      <p class="busy" style="margin:14px 0 0">A change that cuts this connection comes back by itself in three minutes. Keep it from the netplan tab once you are sure the server still answers.</p>
+      <p class="busy stack-top-14">A change that cuts this connection comes back by itself in three minutes. Keep it from the netplan tab once you are sure the server still answers.</p>
     `,
     footer: `<button class="btn" data-close>Close</button><button class="btn" id="iface-link">Bring ${
       isUp ? 'down' : 'up'
@@ -3826,16 +3829,16 @@ function addressesPanel(result, server) {
 
   return `
     ${list}
-    ${route ? `<p class="busy" style="margin:8px 0 0">Gateway ${esc(route.gateway)}${route.iface ? ` on ${esc(route.iface)}` : ''}.</p>` : ''}
+    ${route ? `<p class="busy stack-top-8">Gateway ${esc(route.gateway)}${route.iface ? ` on ${esc(route.iface)}` : ''}.</p>` : ''}
 
-    <div class="logs-bar" style="margin-top:14px">
+    <div class="logs-bar mt-14">
       <span class="busy">Address dooext dials</span>
       <input class="text-input" id="net-host" value="${esc(server.host)}" placeholder="192.168.1.10" autocomplete="off" />
-      <input class="text-input" id="net-port" value="${esc(server.port)}" style="max-width:96px" autocomplete="off" />
+      <input class="text-input max-96" id="net-port" value="${esc(server.port)}" autocomplete="off" />
       <button class="btn" data-sact="net-test">Test</button>
       <button class="btn primary" data-sact="net-save-address">Test &amp; save</button>
     </div>
-    <p class="busy" style="margin:0">Saving changes only what this app dials. It signs in to the new address first and keeps the old one if that fails.</p>`;
+    <p class="busy m-0">Saving changes only what this app dials. It signs in to the new address first and keeps the old one if that fails.</p>`;
 }
 
 /** The file that decides how the machine addresses itself at boot. */
@@ -3866,7 +3869,7 @@ function netplanPanel(result) {
         <button class="btn danger" data-sact="netplan-apply" data-file="${esc(chosen.path)}">Apply with ${minutes}-minute revert</button>
       </div>
       <textarea id="netplan-text" class="code-area" spellcheck="false">${esc(chosen.content)}</textarea>
-      <p class="busy" style="margin:6px 0 0">This file decides how the machine addresses itself at boot. Apply backs it up, writes it, runs netplan and arms an automatic revert — keep the change only once SSH works at the new address, or the server is left alone when the timer fires.</p>`
+      <p class="busy stack-top-6">This file decides how the machine addresses itself at boot. Apply backs it up, writes it, runs netplan and arms an automatic revert — keep the change only once SSH works at the new address, or the server is left alone when the timer fires.</p>`
     : '<p class="busy">No netplan files in /etc/netplan.</p>';
 
   return `${banner}
@@ -4038,13 +4041,13 @@ function filesPane(side) {
         <span class="spacer"></span>
         <button class="btn" data-sact="files-up" data-pane="${side}"${pane.parent && pane.parent !== pane.path ? '' : ' disabled'}>Up</button>
         <button class="btn" data-sact="files-mkdir" data-pane="${side}">New folder</button>
-        <button class="btn" data-sact="files-refresh-pane" data-pane="${side}">⟳</button>
+        <button class="btn icon-only" data-sact="files-refresh-pane" data-pane="${side}" title="Read this folder again" aria-label="Read this folder again">${icon('refresh')}</button>
       </div>
       ${pane.error ? `<div class="notice bad"><p>${esc(pane.error)}</p></div>` : ''}
       ${
         pane.entries.length
           ? `<div class="table-wrap"><table class="grid"><thead><tr><th></th><th>Name</th><th>Size</th></tr></thead><tbody>${rows}</tbody></table></div>`
-          : '<p class="busy" style="padding:10px">Nothing here.</p>'
+          : '<p class="busy pad-10">Nothing here.</p>'
       }
       <div class="pane-foot">
         <span class="busy">${count ? `${count} selected` : `${pane.entries.length} entries`}</span>
@@ -4063,7 +4066,7 @@ function serverFilesBody(server) {
     <div class="logs-bar">
       <span class="busy">Two folders on ${esc(server.host)}. Tick entries in one pane, then copy or move them into the other. A folder opens when you click it.</span>
       <span class="spacer"></span>
-      <button class="btn" data-sact="files-refresh"${files.loading ? ' disabled' : ''}>${files.loading ? '<span class="spinner"></span> Reading' : '⟳ Refresh both'}</button>
+      <button class="btn" data-sact="files-refresh"${files.loading ? ' disabled' : ''}>${files.loading ? '<span class="spinner"></span> Reading' : `${icon('refresh')} Refresh both`}</button>
     </div>
     <div class="panes">${filesPane('left')}${filesPane('right')}</div>`;
 }
@@ -4100,7 +4103,7 @@ function serverStorageBody(result) {
           <td class="mono">${humanBytes(disk.availKb * 1024)}</td>
           <td>
             <span class="mono">${disk.percent}%</span>
-            <span class="meter"><span class="${meterClass(disk.percent)}" style="width:${Math.min(100, Math.max(0, disk.percent))}%"></span></span>
+            <span class="meter"><span class="${meterClass(disk.percent)}" style="--w:${Math.min(100, Math.max(0, disk.percent))}%"></span></span>
           </td>
         </tr>`,
         )
@@ -4116,7 +4119,7 @@ function serverStorageBody(result) {
           <td class="mono">${entry.used.toLocaleString()} of ${entry.total.toLocaleString()}</td>
           <td>
             <span class="mono">${entry.percent}%</span>
-            <span class="meter"><span class="${meterClass(entry.percent)}" style="width:${Math.min(100, Math.max(0, entry.percent))}%"></span></span>
+            <span class="meter"><span class="${meterClass(entry.percent)}" style="--w:${Math.min(100, Math.max(0, entry.percent))}%"></span></span>
           </td>
         </tr>`,
         )
@@ -4142,10 +4145,10 @@ function serverStorageBody(result) {
   const usageBody = !usage
     ? '<p class="busy">Measure a folder to see what takes the space.</p>'
     : usage.loading
-      ? '<p class="busy" style="display:flex;gap:8px;align-items:center"><span class="spinner"></span> Measuring the folders…</p>'
+      ? '<p class="busy row-center"><span class="spinner"></span> Measuring the folders…</p>'
       : usage.error
         ? `<div class="notice bad"><p>${esc(usage.error)}</p></div>`
-        : `<p class="busy" style="margin:0 0 10px">${esc(usage.path)} holds ${humanBytes((usage.totalKb || 0) * 1024)} across ${usage.entries.length} entr${usage.entries.length === 1 ? 'y' : 'ies'} this user can read.</p>
+        : `<p class="busy stack-10">${esc(usage.path)} holds ${humanBytes((usage.totalKb || 0) * 1024)} across ${usage.entries.length} entr${usage.entries.length === 1 ? 'y' : 'ies'} this user can read.</p>
            <div class="table-wrap"><table class="grid" id="storage-usage"><thead><tr><th>Folder</th><th>Size</th></tr></thead><tbody>${usage.entries
              .map((entry) => `<tr><td><span class="mono">${esc(entry.path)}</span></td><td class="mono">${humanBytes(entry.kb * 1024)}</td></tr>`)
              .join('')}</tbody></table></div>`;
@@ -4164,7 +4167,7 @@ function serverStorageBody(result) {
         <tbody>${diskRows}</tbody>
       </table>
     </div>`,
-    inodes: `<p class="busy" style="margin:0 0 10px">A filesystem can refuse new files while it still has free space: that is inodes running out.</p>
+    inodes: `<p class="busy stack-10">A filesystem can refuse new files while it still has free space: that is inodes running out.</p>
     <div class="table-wrap">
       <table class="grid" id="storage-inodes">
         <thead><tr><th>Mount</th><th>Used</th><th>Full</th></tr></thead>
@@ -4194,7 +4197,7 @@ function serverStorageBody(result) {
   const view = state.subnav.storage;
 
   return `
-    <div class="logs-bar" style="margin-bottom:2px">
+    <div class="logs-bar mb-2">
       <span class="chip">${humanBytes((data.totalKb || 0) * 1024)} across ${filesystems.length} filesystem${filesystems.length === 1 ? '' : 's'}</span>
       <span class="chip">${humanBytes((data.usedKb || 0) * 1024)} used</span>
       <span class="chip ok">${humanBytes((data.availKb || 0) * 1024)} free</span>
@@ -4303,7 +4306,7 @@ function serverPackagesBody(result) {
       <span class="spacer"></span>
       <button class="btn primary" data-sact="update-all">Update all packages</button>
     </div>
-    <p class="busy" style="margin:0 0 12px">${upgradable.length ? `${upgradable.length} package${upgradable.length === 1 ? '' : 's'} can be upgraded.` : 'Everything installed is up to date.'}</p>
+    <p class="busy stack-12">${upgradable.length ? `${upgradable.length} package${upgradable.length === 1 ? '' : 's'} can be upgraded.` : 'Everything installed is up to date.'}</p>
     ${
       upgradable.length
         ? `<div class="table-wrap"><table class="grid"><thead><tr><th>Package</th><th>Available</th><th>Repository</th><th></th></tr></thead><tbody>${upgradable
@@ -4609,7 +4612,7 @@ async function onServerAction(act, trigger) {
       const dialog = modal({
         title: `Delete ${names.length} entr${names.length === 1 ? 'y' : 'ies'}?`,
         description: `rm -rf inside ${pane.path} on the server. This cannot be undone.`,
-        body: `<ul class="busy" style="margin:0 0 0 18px">${names.map((name) => `<li class="mono">${esc(name)}</li>`).join('')}</ul>`,
+        body: `<ul class="busy ml-18">${names.map((name) => `<li class="mono">${esc(name)}</li>`).join('')}</ul>`,
         footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-files-delete">Delete</button>',
       });
       dialog.querySelector('[data-close]').addEventListener('click', closeModal);
@@ -5242,8 +5245,8 @@ async function onServerAction(act, trigger) {
           ? `ufw starts filtering at once and on every boot. dooext allows SSH on ${port}/tcp first, so this connection stays open.`
           : 'ufw stops filtering at once and stays off after a reboot: every port on this server becomes reachable unless something else is blocking it.',
         body: enable
-          ? '<p class="busy" style="margin:0">Add the ports this server really needs (8069 for Odoo, 80/443 for a web front end) on this tab before relying on it.</p>'
-          : '<p class="busy" style="margin:0">Its rules are kept, so enabling it again puts them back.</p>',
+          ? '<p class="busy m-0">Add the ports this server really needs (8069 for Odoo, 80/443 for a web front end) on this tab before relying on it.</p>'
+          : '<p class="busy m-0">Its rules are kept, so enabling it again puts them back.</p>',
         footer: `<button class="btn" data-close>Cancel</button><button class="btn ${enable ? 'primary' : 'danger'}" id="do-firewall-toggle">${enable ? 'Enable ufw' : 'Disable ufw'}</button>`,
       });
       dialog.querySelector('[data-close]').addEventListener('click', closeModal);
@@ -5311,7 +5314,7 @@ async function onServerAction(act, trigger) {
       const dialog = modal({
         title: `Apply ${payload.file.split('/').pop()}?`,
         description: `dooext backs the file up, writes this text, runs netplan generate and, if that is accepted, applies it. The change reverts by itself in ${minutes} minutes unless you keep it.`,
-        body: '<p class="busy" style="margin:0">If the new configuration drops this SSH session, nothing is lost: the timer puts the previous file back and applies it again.</p>',
+        body: '<p class="busy m-0">If the new configuration drops this SSH session, nothing is lost: the timer puts the previous file back and applies it again.</p>',
         footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-netplan-apply">Apply</button>',
       });
       dialog.querySelector('[data-close]').addEventListener('click', closeModal);
@@ -5355,7 +5358,7 @@ async function onServerAction(act, trigger) {
       const dialog = modal({
         title: 'Restore the netplan file dooext saved?',
         description: 'The copy taken before the last apply is written back and applied immediately, without waiting for any timer.',
-        body: `<p class="busy" style="margin:0">${esc(file || 'the netplan file')} goes back to the copy dooext saved before the last apply.</p>`,
+        body: `<p class="busy m-0">${esc(file || 'the netplan file')} goes back to the copy dooext saved before the last apply.</p>`,
         footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-netplan-revert">Revert</button>',
       });
       dialog.querySelector('[data-close]').addEventListener('click', closeModal);
@@ -5606,7 +5609,7 @@ function renderFilesTab(current) {
       <div class="crumbs">${renderCrumbs(files.root || (current.remote ? current.remote.path : ''))}</div>
       <span class="spacer"></span>
       <button class="btn" data-fact="upload" ${files.loading ? 'disabled' : ''}>Upload…</button>
-      <button class="btn" data-fact="refresh" ${files.loading ? 'disabled' : ''}>${files.loading ? '<span class="spinner"></span> Reading' : '⟳ Refresh'}</button>
+      <button class="btn" data-fact="refresh" ${files.loading ? 'disabled' : ''}>${files.loading ? '<span class="spinner"></span> Reading' : `${icon('refresh')} Refresh`}</button>
       <button class="btn" data-fact="logs">Container logs</button>
     </div>
     ${files.error ? `<div class="notice bad"><h3>Could not read that folder</h3><p>${esc(files.error)}</p></div>` : ''}
@@ -5619,7 +5622,7 @@ function renderFilesTab(current) {
               .join('')}</tbody></table></div>`
           : '<p class="busy">This folder is empty.</p>'
     }
-    <p class="busy" style="margin-top:14px">Edits and deletes act on the copy on the server. Odoo itself logs to the container — use <em>Container logs</em> for that.</p>`;
+    <p class="busy mt-14">Edits and deletes act on the copy on the server. Odoo itself logs to the container — use <em>Container logs</em> for that.</p>`;
 }
 
 function fileRow(entry) {
@@ -5675,6 +5678,8 @@ function renderFileViewer(viewer) {
 /* ---------------- boot ---------------- */
 
 async function boot() {
+  // Light / Dark / System: one attribute on <html>, remembered per profile.
+  initTheme();
   const info = await api.info();
   if (!info.ok) {
     toast(info.error, 'bad');

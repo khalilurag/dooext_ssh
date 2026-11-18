@@ -1,22 +1,3 @@
-:root {
-  --purple-900: #150627;
-  --purple-800: #1d0d38;
-  --purple-700: #2a1252;
-  --purple-600: #3a1d69;
-  --purple-500: #4a2a86;
-  --pink: #ff4fa3;
-  --pink-dark: #e13b8c;
-  --ink: #1f2233;
-  --ink-soft: #6b7080;
-  --line: #e7e7ef;
-  --bg: #ffffff;
-  --danger: #e5484d;
-  --ok: #26b46b;
-  --warn: #c47f17;
-  --radius: 10px;
-  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
-}
-
 * {
   box-sizing: border-box;
 }
@@ -57,14 +38,14 @@ button {
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.06);
-  color: #cfc4ea;
+  color: var(--shell-text-soft);
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
 }
 
 .collapse-btn:hover {
-  color: #fff;
+  color: var(--shell-text);
   border-color: rgba(255, 255, 255, 0.32);
 }
 
@@ -136,12 +117,12 @@ button {
   gap: 10px;
   padding: 20px 14px 14px;
   min-height: 0;
-  color: #ece6fb;
+  color: var(--shell-text);
   border-right: 1px solid rgba(255, 255, 255, 0.06);
   background:
     radial-gradient(130% 55% at 0% 0%, rgba(255, 79, 163, 0.18), transparent 60%),
     radial-gradient(90% 45% at 100% 100%, rgba(120, 76, 214, 0.28), transparent 65%),
-    linear-gradient(180deg, #26114a 0%, var(--purple-900) 100%);
+    linear-gradient(180deg, var(--shell-gradient-top) 0%, var(--purple-900) 100%);
 }
 
 .brand {
@@ -157,7 +138,7 @@ button {
   border: 0;
   border-radius: 9px;
   position: relative;
-  background: linear-gradient(145deg, var(--pink), #a855f7);
+  background: linear-gradient(145deg, var(--pink), var(--accent-alt));
   box-shadow: 0 6px 18px rgba(255, 79, 163, 0.38);
 }
 
@@ -174,7 +155,7 @@ button {
   font-weight: 650;
   margin: 0;
   letter-spacing: 0.3px;
-  color: #f6f1ff;
+  color: var(--shell-text);
 }
 
 .nav-label {
@@ -183,7 +164,7 @@ button {
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #9d8cc9;
+  color: var(--shell-text-faint);
 }
 
 .projects {
@@ -222,7 +203,7 @@ button {
   border: 0;
   border-radius: 11px;
   background: transparent;
-  color: #cfc4ea;
+  color: var(--shell-text-soft);
   font-size: 13.5px;
   font-weight: 500;
   transition: background 120ms ease, color 120ms ease;
@@ -244,13 +225,13 @@ button {
 
 .project-item:hover {
   background: rgba(255, 255, 255, 0.06);
-  color: #f2ecff;
+  color: var(--shell-text);
 }
 
 .project-item.active {
   background: linear-gradient(100deg, rgba(255, 79, 163, 0.2), rgba(122, 74, 214, 0.3));
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
-  color: #fff;
+  color: var(--shell-text);
   font-weight: 600;
 }
 
@@ -288,7 +269,7 @@ button {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #a998cd;
+  color: var(--shell-text-soft);
   font-size: 13px;
   line-height: 1;
   opacity: 0.5;
@@ -302,7 +283,7 @@ button {
 
 .project-remove:hover {
   background: rgba(255, 79, 163, 0.24);
-  color: #ffd6e8;
+  color: var(--accent-line);
 }
 
 .project-remove:focus-visible {
@@ -314,27 +295,27 @@ button {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #7e6bab;
+  background: var(--shell-status-off);
   flex: none;
   transition: box-shadow 140ms ease;
 }
 
 .project-item .dot.running {
-  background: #4be08a;
+  background: var(--ok-bright);
   box-shadow: 0 0 0 3px rgba(75, 224, 138, 0.16), 0 0 10px rgba(75, 224, 138, 0.65);
 }
 
 .project-item .dot.stopped {
-  background: #b9a7e6;
+  background: var(--shell-text-soft);
 }
 
 .project-item .dot.missing {
-  background: #5a4b7d;
+  background: var(--shell-muted);
 }
 
 /* docker could not be asked, so the state is genuinely unknown */
 .project-item .dot.unknown {
-  background: #6d5c93;
+  background: var(--shell-muted);
 }
 
 .project-item .label {
@@ -355,7 +336,7 @@ button {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #cbb9f2;
+  color: var(--shell-text-soft);
 }
 
 .sidebar-footer {
@@ -375,8 +356,8 @@ button {
   height: 42px;
   border: 0;
   border-radius: 11px;
-  background: linear-gradient(135deg, var(--pink), #d94bb0);
-  color: #fff;
+  background: linear-gradient(135deg, var(--pink), var(--accent-deep));
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.1px;
@@ -399,7 +380,7 @@ button {
 }
 
 .fab:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--shell-text);
   outline-offset: 2px;
 }
 
@@ -420,7 +401,7 @@ button {
 .ghost.small {
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #d8cdf2;
+  color: var(--shell-text-soft);
   border-radius: 9px;
   padding: 7px 10px;
   font-size: 12px;
@@ -431,7 +412,7 @@ button {
 .ghost.small:hover {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.24);
-  color: #fff;
+  color: var(--shell-text);
 }
 
 .ghost.small:focus-visible {
@@ -443,7 +424,7 @@ button {
 .sidebar-footer .root-hint {
   margin: 0 2px;
   font-size: 10.5px;
-  color: #8d7cb8;
+  color: var(--shell-text-faint);
   line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
@@ -454,7 +435,7 @@ button {
 .projects .root-hint {
   margin: 6px 8px;
   font-size: 11.5px;
-  color: #9d8cc9;
+  color: var(--shell-text-faint);
   line-height: 1.45;
 }
 
@@ -495,7 +476,7 @@ button {
   height: 44px;
   margin-bottom: 8px;
   border-radius: 14px;
-  background: linear-gradient(145deg, var(--pink), #a855f7);
+  background: linear-gradient(145deg, var(--pink), var(--accent-alt));
   box-shadow: 0 10px 26px rgba(255, 79, 163, 0.3);
 }
 
@@ -531,23 +512,23 @@ button {
   font-size: 12px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: #f1f1f7;
+  background: var(--surface-4);
   color: var(--ink-soft);
 }
 
 .status-pill.running {
-  background: #e6f8ef;
-  color: #12703f;
+  background: var(--ok-soft);
+  color: var(--ok-strong);
 }
 
 .status-pill.stopped {
-  background: #fdecec;
-  color: #a12626;
+  background: var(--bad-soft);
+  color: var(--bad-strong);
 }
 
 .btn {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-1);
   color: var(--ink);
   border-radius: 7px;
   padding: 5px 10px;
@@ -558,8 +539,8 @@ button {
 }
 
 .btn:hover:not(:disabled) {
-  border-color: #cfcbe0;
-  background: #faf9ff;
+  border-color: var(--border-strong);
+  background: var(--surface-sunken);
 }
 
 .btn:disabled {
@@ -570,7 +551,7 @@ button {
 .btn.primary {
   background: var(--pink);
   border-color: var(--pink);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -581,11 +562,11 @@ button {
 
 .btn.danger {
   color: var(--danger);
-  border-color: #f3c7c8;
+  border-color: var(--bad-line);
 }
 
 .btn.danger:hover:not(:disabled) {
-  background: #fdf1f1;
+  background: var(--bad-soft);
 }
 
 .btn.icon {
@@ -594,8 +575,8 @@ button {
 }
 
 .btn.stop {
-  background: #fff2f2;
-  border-color: #f6c9c9;
+  background: var(--bad-soft-2);
+  border-color: var(--bad-line-2);
   color: var(--danger);
 }
 
@@ -613,7 +594,7 @@ button {
   border: 0;
   background: none;
   padding: 12px 2px;
-  color: #9a9ab0;
+  color: var(--text-faint);
   font-size: 15px;
   border-bottom: 2px solid transparent;
   display: inline-flex;
@@ -666,7 +647,7 @@ button {
   font-weight: 600;
   letter-spacing: 0.13em;
   text-transform: uppercase;
-  color: #a79cc2;
+  color: var(--shell-text-faint);
 }
 
 .side-group:first-child {
@@ -678,12 +659,12 @@ button {
 }
 
 .side-tab:hover {
-  background: #f6f3fb;
+  background: var(--surface-3);
   color: var(--ink);
 }
 
 .side-tab.active {
-  background: #fdeef6;
+  background: var(--accent-soft);
   color: var(--ink);
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--pink);
@@ -749,7 +730,7 @@ button {
 
 .copy {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-1);
   border-radius: 7px;
   color: var(--ink-soft);
   padding: 4px 8px;
@@ -757,7 +738,7 @@ button {
 }
 
 .copy:hover {
-  border-color: #cfcbe0;
+  border-color: var(--border-strong);
   color: var(--ink);
 }
 
@@ -808,8 +789,8 @@ button {
   margin: 0 0 12px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f6f5fb;
-  border: 1px solid #e7e5f3;
+  background: var(--surface-3);
+  border: 1px solid var(--border-soft);
   font-size: 15px;
   word-break: break-all;
 }
@@ -825,31 +806,31 @@ button {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #f1f1f7;
+  background: var(--surface-4);
   color: var(--ink-soft);
   /* "active / exited" belongs on one line, like every other chip */
   white-space: nowrap;
 }
 
 .chip.ok {
-  background: #e6f8ef;
-  color: #12703f;
+  background: var(--ok-soft);
+  color: var(--ok-strong);
 }
 
 .chip.warn {
-  background: #fdf3e3;
-  color: #8a5b00;
+  background: var(--warn-soft);
+  color: var(--warn-strong);
 }
 
 .chip.bad {
-  background: #fdecec;
-  color: #a12626;
+  background: var(--bad-soft);
+  color: var(--bad-strong);
 }
 
 .notice {
   border: 1px solid var(--line);
   border-left: 4px solid var(--pink);
-  background: #fbf9ff;
+  background: var(--surface-2);
   border-radius: var(--radius);
   padding: 14px 16px;
   margin-bottom: 18px;
@@ -858,12 +839,12 @@ button {
 
 .notice.warn {
   border-left-color: var(--warn);
-  background: #fffbf2;
+  background: var(--warn-soft-2);
 }
 
 .notice.bad {
   border-left-color: var(--danger);
-  background: #fef7f7;
+  background: var(--bad-soft-2);
 }
 
 .notice h3 {
@@ -874,7 +855,7 @@ button {
 .notice p {
   margin: 0 0 10px;
   font-size: 13px;
-  color: #4a4a5c;
+  color: var(--text-muted);
   line-height: 1.5;
 }
 
@@ -900,7 +881,7 @@ button {
 .field label {
   font-size: 12px;
   font-weight: 600;
-  color: #4a4a5c;
+  color: var(--text-muted);
 }
 
 .field input,
@@ -911,7 +892,7 @@ button {
   font-size: 13px;
   line-height: 1.3;
   font-family: inherit;
-  background: #fff;
+  background: var(--surface-1);
   color: var(--ink);
 }
 
@@ -967,7 +948,7 @@ button {
   padding: 16px 18px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fff;
+  background: var(--surface-1);
 }
 
 .server-form-head {
@@ -1009,7 +990,7 @@ button {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface-1);
   color: var(--ink);
   font-family: "Cascadia Mono", Consolas, monospace;
   font-size: 12.5px;
@@ -1042,7 +1023,7 @@ button {
   font-size: 13px;
   font-family: inherit;
   color: var(--ink);
-  background: #fff;
+  background: var(--surface-1);
 }
 
 .text-input:focus {
@@ -1062,7 +1043,7 @@ select {
   font-size: 13px;
   font-family: inherit;
   color: var(--ink);
-  background-color: #fff;
+  background-color: var(--surface-1);
   max-width: 100%;
   cursor: pointer;
 }
@@ -1111,12 +1092,12 @@ table.grid th {
 
 table.grid td {
   padding: 8px 10px;
-  border-bottom: 1px solid #f3f2f9;
+  border-bottom: 1px solid var(--border-soft);
   vertical-align: top;
 }
 
 table.grid tbody tr:hover td {
-  background: #fbfaff;
+  background: var(--surface-2);
 }
 
 /* Long commands and timestamps made rows two lines tall and pushed the action
@@ -1319,7 +1300,7 @@ td.row-actions {
 
 .segmented .seg {
   border: 0;
-  background: #fff;
+  background: var(--surface-1);
   color: var(--ink);
   font-family: inherit;
   font-size: 13px;
@@ -1333,7 +1314,7 @@ td.row-actions {
 
 .segmented .seg.active {
   background: var(--pink);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -1346,7 +1327,7 @@ td.row-actions {
 .fold {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fbfaff;
+  background: var(--surface-2);
   padding: 6px 10px;
   margin-bottom: 12px;
 }
@@ -1534,12 +1515,12 @@ td.row-actions {
 }
 
 .crumb:hover {
-  background: #f3f0fb;
+  background: var(--surface-3);
   color: var(--ink);
 }
 
 .crumbs .sep {
-  color: #c9c6d8;
+  color: var(--text-faint);
   font-size: 11px;
 }
 
@@ -1554,7 +1535,7 @@ td.row-actions {
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--ink);
-  background: #fff;
+  background: var(--surface-1);
 }
 
 .file-editor:focus {
@@ -1563,8 +1544,8 @@ td.row-actions {
 }
 
 .file-editor[readonly] {
-  background: #faf9ff;
-  color: #4a4a5c;
+  background: var(--surface-sunken);
+  color: var(--text-muted);
 }
 
 /* ---------- servers (settings modal) ---------- */
@@ -1585,7 +1566,7 @@ td.row-actions {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fbfaff;
+  background: var(--surface-2);
 }
 
 .server-row strong {
@@ -1615,8 +1596,8 @@ td.row-actions {
 }
 
 .logs pre {
-  background: #120827;
-  color: #e9e3ff;
+  background: var(--shell-deep);
+  color: var(--surface-tint);
   border-radius: var(--radius);
   padding: 16px;
   font-family: "Cascadia Mono", Consolas, monospace;
@@ -1667,7 +1648,7 @@ textarea:focus-visible {
 }
 
 .panel {
-  background: #fff;
+  background: var(--surface-1);
   border: 1px solid var(--line);
   border-radius: 14px;
   max-width: 720px;
@@ -1725,7 +1706,7 @@ textarea:focus-visible {
 
 .toast {
   background: var(--purple-800);
-  color: #f2ecff;
+  color: var(--shell-text);
   border-radius: 10px;
   padding: 12px 16px;
   font-size: 13px;
@@ -1770,7 +1751,7 @@ textarea:focus-visible {
   min-height: 260px;
   padding: 8px;
   border-radius: var(--radius);
-  background: #120827;
+  background: var(--shell-deep);
   overflow: hidden;
 }
 
@@ -1796,7 +1777,7 @@ textarea:focus-visible {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--surface-1);
 }
 
 .pane-head,
@@ -1835,7 +1816,7 @@ textarea:focus-visible {
 }
 
 .pane tr.selected td {
-  background: #fff1f8;
+  background: var(--accent-soft-2);
 }
 
 @media (max-width: 1100px) {
@@ -1850,7 +1831,7 @@ textarea:focus-visible {
   width: 120px;
   height: 7px;
   border-radius: 999px;
-  background: #eeebf7;
+  background: var(--border-soft);
   overflow: hidden;
   margin-top: 4px;
 }
@@ -1858,7 +1839,9 @@ textarea:focus-visible {
 .meter > span {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  /* the only inline style left in the renderer: a measurement, not a style */
+  width: var(--w, 0%);
+  border-radius: var(--radius-pill);
   background: var(--pink);
 }
 
@@ -1874,7 +1857,7 @@ textarea:focus-visible {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  border: 2px solid #e2dcf3;
+  border: 2px solid var(--border-strong);
   border-top-color: var(--pink);
   display: inline-block;
   animation: spin 700ms linear infinite;
@@ -1885,4 +1868,85 @@ textarea:focus-visible {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ---------- theme switch, skip link, icons ---------- */
+
+.theme-switch {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: 0 2px 10px;
+  border: 1px solid var(--shell-line);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.theme-btn {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--shell-text-faint);
+}
+
+.theme-btn:hover {
+  color: var(--shell-text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.theme-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--shell-text);
+}
+
+.theme-btn:focus-visible {
+  outline: 2px solid var(--shell-text);
+  outline-offset: 1px;
+}
+
+.app.collapsed .theme-switch {
+  display: none;
+}
+
+/* An inline icon sits on the text's own baseline, never adding line height. */
+svg.icon {
+  vertical-align: -2px;
+  flex: none;
+}
+
+.btn svg.icon {
+  margin-right: 2px;
+}
+
+.btn.icon-only {
+  display: inline-grid;
+  place-items: center;
+  padding: 5px 7px;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 60;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-13);
+  font-weight: 600;
+  text-decoration: none;
+  transition: top var(--motion-fast) var(--ease-out);
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+.toasts-alerts {
+  bottom: 72px;
 }

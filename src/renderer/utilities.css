@@ -1,0 +1,43 @@
+/*
+ * The handful of layout utilities the templates need.
+ *
+ * They exist because the views used to carry `style="margin:8px 0 0"` inside
+ * their markup: invisible to the stylesheet, impossible to theme, and repeated
+ * with three slightly different numbers. Values are the ones that were inline,
+ * so nothing moves — they are simply named now.
+ */
+
+.m-0 { margin: 0; }
+.ml-18 { margin-left: 18px; }
+.mt-8 { margin-top: var(--space-2); }
+.mt-12 { margin-top: var(--space-3); }
+.mt-14 { margin-top: 14px; }
+.mt-16 { margin-top: var(--space-4); }
+.mt-20 { margin-top: 20px; }
+.mt-28 { margin-top: 28px; }
+.mb-2 { margin-bottom: 2px; }
+.mb-12 { margin-bottom: var(--space-3); }
+.stack-6 { margin: 0 0 6px; }
+.stack-8 { margin: 0 0 var(--space-2); }
+.stack-10 { margin: 0 0 10px; }
+.stack-12 { margin: 0 0 var(--space-3); }
+.stack-14 { margin: 14px 0 6px; }
+.stack-16 { margin: var(--space-4) 0 6px; }
+.stack-20 { margin: 20px 0 6px; }
+.stack-top-6 { margin: 6px 0 0; }
+.stack-top-8 { margin: var(--space-2) 0 0; }
+.stack-top-14 { margin: 14px 0 0; }
+.block { display: block; }
+.grow { flex: 1; }
+.row-center { display: flex; gap: var(--space-2); align-items: center; }
+.row-center-40 { display: flex; gap: 10px; align-items: center; margin: 6px 0 40px; }
+.pad-10 { padding: 10px; }
+.h-12 { height: 12px; }
+.min-340 { min-width: 340px; }
+.max-96 { max-width: 96px; }
+.max-640 { max-width: 640px; }
+.max-720 { max-width: 720px; }
+.max-h-200 { max-height: 200px; }
+.measure { max-width: 640px; line-height: 1.55; }
+.measure-wide { max-width: 720px; line-height: var(--leading-normal); }
+.measure-narrow { max-width: 560px; }

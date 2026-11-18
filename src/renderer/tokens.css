@@ -1,0 +1,217 @@
+/*
+ * dooext design tokens.
+ *
+ * Everything the interface is made of is named here: the spacing scale, the
+ * type ramp, radii, elevation, motion, and the semantic colours the views ask
+ * for by meaning (`--surface-2`, `--chip-ok-bg`) instead of by value. A theme
+ * is one block of values: light, dark, or whatever the operating system says.
+ *
+ * The older names (`--pink`, `--ink`, `--line`, …) are kept as aliases so the
+ * existing rules keep working while they are migrated name by name; they are
+ * defined once, below, and follow the theme automatically.
+ */
+
+:root {
+  /* ---------- spacing (4 px scale) ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* ---------- type ramp ---------- */
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-15: 15px;
+  --text-19: 19px;
+  --text-30: 30px;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  /* ---------- shape ---------- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+  --control-height: 29px;
+  --chip-height: 19px;
+
+  /* ---------- elevation ---------- */
+  --shadow-1: 0 1px 2px rgb(18 8 39 / 8%);
+  --shadow-2: 0 6px 18px rgb(18 8 39 / 12%);
+  --shadow-3: 0 18px 48px rgb(18 8 39 / 24%);
+
+  /* ---------- motion ---------- */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 280ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.5, 0, 0.5, 1);
+
+  /* ---------- light: content ---------- */
+  --surface-1: #ffffff;
+  --surface-2: #fbfaff;
+  --surface-3: #f6f5fb;
+  --surface-4: #f1f1f7;
+  --surface-tint: #f6f1ff;
+  --surface-sunken: #faf9ff;
+  --border: #e7e7ef;
+  --border-soft: #f3f2f9;
+  --border-strong: #cfcbe0;
+  --text: #1f2233;
+  --text-soft: #6b7080;
+  --text-muted: #4a4a5c;
+  --text-faint: #9a9ab0;
+
+  /* ---------- accent ---------- */
+  --accent: #ff4fa3;
+  --accent-strong: #e13b8c;
+  --accent-deep: #d94bb0;
+  --accent-alt: #a855f7;
+  --accent-soft: #fdeef6;
+  --accent-soft-2: #fff1f8;
+  --accent-line: #ffd6e8;
+  --on-accent: #ffffff;
+
+  /* ---------- semantic ---------- */
+  --ok: #26b46b;
+  --ok-strong: #12703f;
+  --ok-bright: #4be08a;
+  --ok-soft: #e6f8ef;
+  --warn: #c47f17;
+  --warn-strong: #8a5b00;
+  --warn-soft: #fdf3e3;
+  --warn-soft-2: #fffbf2;
+  --bad: #e5484d;
+  --bad-strong: #a12626;
+  --bad-soft: #fdecec;
+  --bad-soft-2: #fff2f2;
+  --bad-line: #f3c7c8;
+  --bad-line-2: #f6c9c9;
+  --focus-ring: var(--accent);
+
+  /* ---------- shell: always dark, both themes ---------- */
+  --shell-bg: #1d0d38;
+  --shell-sunken: #150627;
+  --shell-deep: #120827;
+  --shell-raised: #2a1252;
+  --shell-gradient-top: #26114a;
+  --shell-hover: #3a1d69;
+  --shell-active: #4a2a86;
+  --shell-line: rgb(255 255 255 / 12%);
+  --shell-text: #f6f1ff;
+  --shell-text-soft: #cfc4ea;
+  --shell-text-faint: #9d8cc9;
+  --shell-muted: #6d5c93;
+  --shell-status-off: #7e6bab;
+  --shell-status-on: #4be08a;
+
+  /* ---------- legacy aliases (same names the older rules use) ---------- */
+  --purple-900: var(--shell-sunken);
+  --purple-800: var(--shell-bg);
+  --purple-700: var(--shell-raised);
+  --purple-600: var(--shell-hover);
+  --purple-500: var(--shell-active);
+  --pink: var(--accent);
+  --pink-dark: var(--accent-strong);
+  --ink: var(--text);
+  --ink-soft: var(--text-soft);
+  --line: var(--border);
+  --bg: var(--surface-1);
+  --danger: var(--bad);
+  --radius: var(--radius-md);
+
+  color-scheme: light;
+}
+
+/* ---------- dark: an explicit choice, or the system's ---------- */
+
+:root[data-theme="dark"] {
+  --surface-1: #1b1725;
+  --surface-2: #221d2e;
+  --surface-3: #282234;
+  --surface-4: #2f2840;
+  --surface-tint: #2a2340;
+  --surface-sunken: #171320;
+  --border: #352e45;
+  --border-soft: #2b2539;
+  --border-strong: #4a4159;
+  --text: #ece9f5;
+  --text-soft: #b8b2c8;
+  --text-muted: #d2cddf;
+  --text-faint: #8b859c;
+  --accent-soft: #3a1b2c;
+  --accent-soft-2: #33182a;
+  --accent-line: #5a2b44;
+  --ok-soft: #12301f;
+  --ok-strong: #6fe0a3;
+  --warn-soft: #33260f;
+  --warn-soft-2: #2a2010;
+  --warn-strong: #eebd6a;
+  --ok: #35c77a;
+  --bad: #f0666b;
+  --bad-strong: #ff9a9d;
+  --bad-soft: #35171a;
+  --bad-soft-2: #2e1518;
+  --bad-line: #5a2a2e;
+  --bad-line-2: #6b3338;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 45%);
+  --shadow-2: 0 6px 18px rgb(0 0 0 / 50%);
+  --shadow-3: 0 18px 48px rgb(0 0 0 / 60%);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --surface-1: #1b1725;
+    --surface-2: #221d2e;
+    --surface-3: #282234;
+    --surface-4: #2f2840;
+    --surface-tint: #2a2340;
+    --surface-sunken: #171320;
+    --border: #352e45;
+    --border-soft: #2b2539;
+    --border-strong: #4a4159;
+    --text: #ece9f5;
+    --text-soft: #b8b2c8;
+    --text-muted: #d2cddf;
+    --text-faint: #8b859c;
+    --accent-soft: #3a1b2c;
+    --accent-soft-2: #33182a;
+    --accent-line: #5a2b44;
+    --ok-soft: #12301f;
+    --ok-strong: #6fe0a3;
+    --warn-soft: #33260f;
+    --warn-soft-2: #2a2010;
+    --warn-strong: #eebd6a;
+    --ok: #35c77a;
+    --bad: #f0666b;
+    --bad-strong: #ff9a9d;
+    --bad-soft: #35171a;
+    --bad-soft-2: #2e1518;
+    --bad-line: #5a2a2e;
+    --bad-line-2: #6b3338;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 45%);
+    --shadow-2: 0 6px 18px rgb(0 0 0 / 50%);
+    --shadow-3: 0 18px 48px rgb(0 0 0 / 60%);
+    color-scheme: dark;
+  }
+}
+
+/* Motion is decoration here: the spinner is the only thing that conveys state,
+   and it becomes a still ring when the system asks for less movement. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
