@@ -1,0 +1,6 @@
+*.log
+_elev*
+app.log
+app.pid
+dist/
+node_modules/

@@ -1,0 +1,66 @@
+{
+  "name": "dooext",
+  "productName": "dooext",
+  "version": "0.2.3",
+  "description": "Local Odoo development environment manager for Windows (actively developed successor to DevOdoo).",
+  "main": "src/main/main.js",
+  "author": "dooext contributors",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "smoke": "node tools/smoke.js",
+    "selftest": "electron tools/selftest-main.js",
+    "verify-provision": "electron tools/verify-provision.js",
+    "verify-remote": "electron tools/verify-remote.js",
+    "check-package": "node tools/check-package.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "test:share": "node test/share-open.js",
+    "icon": "node tools/make-icon.js",
+    "pack": "npm run icon && electron-builder --win dir",
+    "dist": "npm run icon && electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.dooext.app",
+    "productName": "dooext",
+    "copyright": "Copyright (c) 2026 dooext contributors",
+    "files": [
+      "src/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "dooext",
+      "artifactName": "dooext-Setup-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "ssh2": "^1.17.0"
+  }
+}

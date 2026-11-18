@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+    <title>dooext</title>
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <h1>Local Odoo's</h1>
+          <button type="button" class="collapse-btn" id="sidebar-toggle" title="Collapse the sidebar" aria-label="Collapse the sidebar">‹</button>
+        </div>
+
+        <p class="nav-label">Applications</p>
+        <nav class="projects" id="project-list" aria-label="Applications"></nav>
+
+        <p class="nav-label servers-only" id="servers-label" hidden>Servers</p>
+        <nav class="projects servers" id="server-list" aria-label="Servers"></nav>
+
+        <div class="sidebar-footer">
+          <button type="button" class="fab" id="new-project" title="New application">
+            <span class="plus" aria-hidden="true">+</span><span>New application</span>
+          </button>
+          <div class="footer-meta">
+            <button type="button" class="ghost small" id="open-root" title="Open the projects folder">Open folder</button>
+            <button type="button" class="ghost small" id="settings-btn" title="Change the projects folder">Settings</button>
+            <p class="root-hint" id="root-hint"></p>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main" id="main"></main>
+      <div class="panel-root" id="panel-root" hidden></div>
+    </div>
+    <div class="toasts" id="toasts"></div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
