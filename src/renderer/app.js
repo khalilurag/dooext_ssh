@@ -7,6 +7,14 @@
 import { Terminal } from '../../node_modules/@xterm/xterm/lib/xterm.mjs';
 import { FitAddon } from '../../node_modules/@xterm/addon-fit/lib/addon-fit.mjs';
 
+// Shared building blocks. The shell keeps the state and the wiring; the pieces
+// that are only about markup live in lib/, components/, views/ and actions/.
+import { esc, renderRegion } from './lib/dom.js';
+import { createToaster } from './components/toast.js';
+import { hasAction, runAction } from './actions.js';
+import { registerNavigationActions } from './actions/navigation.js';
+import { consoleBody } from './views/console.js';
+
 /**
  * Renderer. Talks to the main process only through window.dooext (preload).
  * State is intentionally small: the selected project plus the last status,
@@ -92,6 +100,7 @@ const state = {
 
 const els = {
   app: document.getElementById('app'),
+  alerts: document.getElementById('alerts'),
   sidebarToggle: document.getElementById('sidebar-toggle'),
   list: document.getElementById('project-list'),
   serverList: document.getElementById('server-list'),
@@ -105,22 +114,28 @@ const els = {
   openRoot: document.getElementById('open-root'),
 };
 
-const esc = (value) =>
-  String(value == null ? '' : value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-
 /* ---------------- feedback ---------------- */
 
-function toast(message, kind = 'info') {
-  const node = document.createElement('div');
-  node.className = `toast ${kind}`;
-  node.textContent = message;
-  els.toasts.append(node);
-  setTimeout(() => node.remove(), kind === 'bad' ? 9000 : 5000);
-}
+// Two live regions instead of one silent box: routine answers are polite,
+// refusals are assertive, and both are announced with their severity.
+const toast = createToaster({ polite: els.toasts, assertive: els.alerts });
+
+/**
+ * What the action modules are given: the state, the painters, and the few
+ * operations that belong to the shell rather than to a tab.
+ */
+const serverApp = {
+  state,
+  renderMain,
+  renderServers,
+  loadServerTab,
+  openSettings,
+  stopJournalFollow,
+  stopServerTicker,
+  toast,
+};
+
+registerNavigationActions(serverApp);
 
 /** The sidebar folds to a rail: the marks stay, the names go, the tooltips keep them findable. */
 function applySidebar() {
@@ -1696,7 +1711,9 @@ function renderServerMain() {
   const tab = state.serverTab;
   const pending = state.serverBusy.has(`${tab}:pending`);
 
-  els.main.innerHTML = `
+  renderRegion(
+    els.main,
+    `
     <div class="header">
       <h2>${esc(server.label)}</h2>
       <span class="chip">${esc(server.user)}@${esc(server.host)}:${esc(server.port)}</span>
@@ -1726,7 +1743,8 @@ function renderServerMain() {
         ).join('')}
       </nav>
       <div class="server-pane" id="server-body">${renderServerBody(server, tab)}</div>
-    </div>`;
+    </div>`,
+  );
 
   els.main.querySelectorAll('[data-stab]').forEach((node) =>
     node.addEventListener('click', () => {
@@ -4295,21 +4313,9 @@ function serverPackagesBody(result) {
     }`;
 }
 
+/** The Console tab lives in views/console.js; the shell only passes the state. */
 function serverConsoleBody(server) {
-  const consoleState = state.console;
-  return `
-    <p class="busy" style="max-width:720px;line-height:1.5">Runs on ${esc(server.host)} as ${esc(server.user)}. The command goes straight to the remote shell; the output is its stdout and stderr.</p>
-    <div class="console-bar">
-      <input class="text-input" id="console-command" placeholder="systemctl status docker --no-pager" value="${esc(consoleState.command)}" autocomplete="off" spellcheck="false" />
-      <label class="checkbox" style="margin:0"><input type="checkbox" id="console-sudo" ${consoleState.sudo ? 'checked' : ''} /> sudo</label>
-      <button class="btn primary" data-sact="run" ${consoleState.busy ? 'disabled' : ''}>${consoleState.busy ? '<span class="spinner"></span> Running' : 'Run'}</button>
-    </div>
-    <div class="logs"><pre>${esc(consoleState.output || '(no output yet)')}</pre></div>
-    <div class="console-quick">
-      ${['uptime', 'df -h', 'free -m', 'docker ps', 'ss -ltn', 'journalctl -n 30 --no-pager']
-        .map((cmd) => `<button class="btn" data-sact="quick" data-cmd="${esc(cmd)}">${esc(cmd)}</button>`)
-        .join('')}
-    </div>`;
+  return consoleBody(server, state.console);
 }
 
 function wireServerInputs() {
@@ -4482,10 +4488,11 @@ async function onServerAction(act, trigger) {
   const server = selectedServer();
   if (!server) return;
 
-  switch (act) {
-    case 'refresh':
-      return loadServerTab();
+  // Registered actions first — see src/renderer/actions/ — then the switch for
+  // the domains that have not been moved yet.
+  if (hasAction(act)) return runAction(act, { server, trigger, app: serverApp });
 
+  switch (act) {
     case 'system-hostname': {
       const input = els.main.querySelector('#system-hostname');
       const value = ((input && input.value) || '').trim();
@@ -4910,16 +4917,6 @@ async function onServerAction(act, trigger) {
       return undefined;
     }
 
-    case 'subnav': {
-      const group = trigger.dataset.group;
-      const view = trigger.dataset.view;
-      if (group && view && state.subnav[group] !== undefined) {
-        state.subnav[group] = view;
-        renderMain();
-      }
-      return undefined;
-    }
-
     case 'share-open': {
       const opened = await api.openExternal(trigger.dataset.url);
       if (!opened.ok) return toast(opened.error || 'That link could not be opened.', 'bad');
@@ -4932,25 +4929,6 @@ async function onServerAction(act, trigger) {
       } catch (error) {
         return toast(`The share panel failed: ${String((error && error.message) || error)}`, 'bad');
       }
-
-    case 'tab-auto': {
-      const tab = state.serverTab;
-      if (state.serverAuto.has(tab)) state.serverAuto.delete(tab);
-      else state.serverAuto.add(tab);
-      renderMain();
-      if (state.serverAuto.has(tab)) await loadServerTab();
-      return undefined;
-    }
-
-    case 'close':
-      stopJournalFollow();
-      stopServerTicker();
-      state.server = null;
-      renderServers();
-      return renderMain();
-
-    case 'settings-servers':
-      return openSettings();
 
     case 'install-docker': {
       toast('Installing Docker Engine on the server — this takes a minute.');

@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
   </head>
   <body>
+    <a class="skip-link" href="#main">Skip to the content</a>
     <div class="app" id="app">
       <aside class="sidebar">
         <div class="brand">
@@ -37,7 +38,8 @@
       <main class="main" id="main"></main>
       <div class="panel-root" id="panel-root" hidden></div>
     </div>
-    <div class="toasts" id="toasts"></div>
+    <div class="toasts" id="toasts" role="status" aria-live="polite" aria-relevant="additions"></div>
+    <div class="toasts toasts-alerts" id="alerts" role="alert" aria-live="assertive" aria-relevant="additions"></div>
 
     <script type="module" src="app.js"></script>
   </body>
