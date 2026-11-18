@@ -14,9 +14,13 @@ import { createToaster } from './components/toast.js';
 import { icon } from './components/icons.js';
 import { hasAction, runAction } from './actions.js';
 import { registerNavigationActions } from './actions/navigation.js';
+import { registerGridActions } from './actions/grid.js';
 import { consoleBody } from './views/console.js';
+import { createDrawer } from './panels/drawer.js';
+import { mountPalette } from './components/palette.js';
+import { duration, ago } from './lib/format.js';
 // The theme is applied from the token sheet, before anything is painted.
-import { initTheme } from './lib/theme.js';
+import { initTheme, applyTheme } from './lib/theme.js';
 
 /**
  * Renderer. Talks to the main process only through window.dooext (preload).
@@ -44,6 +48,11 @@ const state = {
   serverReadAt: {},
   serverAuto: new Set(),
   serverTicker: null,
+  // The last `true` each server answered, for the sidebar dot and latency, and
+  // the commands this window has sent, for the job strip.
+  serverPing: {},
+  jobs: [],
+  jobTab: null,
   // The horizontal third level inside a tab: which strip is showing. Kept for
   // the life of the window, so leaving a tab and coming back lands where you left.
   subnav: { docker: 'containers', network: 'firewall', backups: 'databases', storage: 'filesystems' },
@@ -56,6 +65,16 @@ const state = {
   processFilter: '',
   processSort: 'cpu',
   userFilter: '',
+  // Table view state: which column the account list is sorted by, and whether
+  // rows are comfortable or compact. Both survive a refresh of the tab.
+  userSort: { key: 'uid', dir: 'asc' },
+  density: (() => {
+    try {
+      return window.localStorage.getItem('dooext.density') === 'comfortable' ? 'comfortable' : 'compact';
+    } catch {
+      return 'compact';
+    }
+  })(),
   storagePath: '/var',
   storageUsage: null,
   // Logs tab filters. They are preferences, so they survive switching servers.
@@ -139,6 +158,7 @@ const serverApp = {
 };
 
 registerNavigationActions(serverApp);
+registerGridActions(serverApp);
 
 /** The sidebar folds to a rail: the marks stay, the names go, the tooltips keep them findable. */
 function applySidebar() {
@@ -150,38 +170,133 @@ function applySidebar() {
 }
 
 /**
- * A panel is a page, not a dialog: it takes the main pane's place and Close
- * returns to whatever was there. Nothing floats over the app and nothing is
- * dimmed, so a container's details or a create-user form reads like a screen.
+ * A panel is a drawer on the right now, not a page swap: the list you opened it
+ * from stays visible, Escape or a click outside closes it, Tab stays inside,
+ * and focus goes back to the control that opened it.
  */
-function modal({ title, description = '', body = '', footer = '', wide = false }) {
-  els.main.hidden = true;
-  els.panel.hidden = false;
-  els.panel.innerHTML = `
-    <section class="panel${wide ? ' wide' : ''}" role="region" aria-label="${esc(title)}">
-      <header>
-        <div>
-          <h3>${esc(title)}</h3>
-          ${description ? `<p>${description}</p>` : ''}
-        </div>
-        <button class="btn" data-panel-close>Close</button>
-      </header>
-      <div class="body">${body}</div>
-      <footer>${footer}</footer>
-    </section>`;
-  // The header's Close is the panel's own; the footer's belongs to the caller,
-  // whose `querySelector('[data-close]')` must keep finding the first match.
-  els.panel.querySelector('[data-panel-close]').addEventListener('click', () => closeModal());
-  return els.panel.querySelector('.panel');
+const drawer = createDrawer({
+  root: els.panel,
+  onClose: () => {
+    // A container detail owns a live log stream and a stats poll; closing ends both.
+    stopContainerLogs();
+    stopContainerStats();
+  },
+});
+
+function modal(spec) {
+  return drawer.open(spec);
 }
 
 function closeModal() {
-  // A container detail owns a live log stream and a stats poll; closing ends both.
-  stopContainerLogs();
-  stopContainerStats();
-  els.panel.hidden = true;
-  els.panel.innerHTML = '';
-  els.main.hidden = false;
+  drawer.close();
+}
+
+/* ---------------- job strip ---------------- */
+
+/**
+ * What the server is being asked right now, in the exact words sent to it.
+ * A command that carries a secret arrives already redacted from the main
+ * process, so this strip is safe to show and safe to screenshot.
+ */
+function renderJobStrip() {
+  const node = document.getElementById('job-strip');
+  if (!node) return;
+  const job = state.jobs.find((entry) => entry.tab === state.serverTab);
+  if (!job) {
+    node.hidden = true;
+    node.innerHTML = '';
+    return;
+  }
+  const running = !job.endedAt;
+  node.hidden = false;
+  node.innerHTML = `<span class="job-state ${running ? 'running' : job.code === 0 ? 'ok' : 'bad'}">${
+    running ? '<span class="spinner"></span> Running' : job.code === 0 ? 'Done' : 'Failed'
+  }</span>
+    <code class="job-command" title="${esc(job.command)}">${esc(job.command)}</code>
+    <span class="job-time">${running ? '…' : duration(job.endedAt - job.startedAt)}</span>`;
+}
+
+function recordJob(job) {
+  const tab = state.jobTab || state.serverTab;
+  if (job.phase === 'start') {
+    state.jobs.unshift({ ...job, tab });
+    if (state.jobs.length > 20) state.jobs.pop();
+  } else {
+    const running = state.jobs.find(
+      (entry) => !entry.endedAt && entry.command === job.command && entry.startedAt === job.startedAt,
+    );
+    if (running) Object.assign(running, { endedAt: job.endedAt, code: job.code });
+  }
+  renderJobStrip();
+}
+
+/* ---------------- command palette ---------------- */
+
+let paletteHandle = null;
+
+function paletteItems() {
+  const items = [];
+  (state.servers || []).forEach((server) => {
+    items.push({
+      group: 'Servers',
+      label: server.label,
+      hint: `${server.user}@${server.host}:${server.port}`,
+      run: () => selectServer(server.id),
+    });
+  });
+
+  if (state.server) {
+    SERVER_TABS.forEach((tab) => {
+      items.push({
+        group: 'Tabs',
+        label: SERVER_TAB_LABELS[tab] || tab,
+        hint: tab === state.serverTab ? 'current' : '',
+        run: () => {
+          if (state.serverTab === 'terminal' && tab !== 'terminal') closeTerminal();
+          state.serverTab = tab;
+          stopJournalFollow();
+          renderMain();
+          loadServerTab();
+        },
+      });
+    });
+
+    const accounts = (state.serverData.users && state.serverData.users.users) || [];
+    accounts.slice(0, 60).forEach((user) => {
+      items.push({
+        group: 'Accounts',
+        label: user.name,
+        hint: user.sudo ? 'administrator' : user.gecos || '',
+        run: () => openUserPanel(selectedServer(), user.name),
+      });
+    });
+
+    items.push({ group: 'Actions', label: 'Refresh this tab', hint: 'read again from the server', run: () => loadServerTab() });
+    items.push({ group: 'Actions', label: 'Change the account type…', hint: 'open the Users tab', run: () => { state.serverTab = 'users'; renderMain(); loadServerTab(); } });
+    items.push({ group: 'Actions', label: 'Close this server', run: () => onServerAction('close', { dataset: {} }) });
+  }
+
+  items.push({ group: 'Actions', label: 'Settings', hint: 'servers, folders, facts', run: () => openSettings() });
+  ['light', 'system', 'dark'].forEach((theme) => {
+    items.push({ group: 'Theme', label: `${theme[0].toUpperCase()}${theme.slice(1)} theme`, run: () => applyTheme(theme) });
+  });
+  return items;
+}
+
+function openPalette() {
+  if (paletteHandle) {
+    paletteHandle.close();
+    paletteHandle = null;
+    return;
+  }
+  const root = document.getElementById('palette-root');
+  paletteHandle = mountPalette({
+    root,
+    items: paletteItems(),
+    onClose: () => {
+      paletteHandle = null;
+    },
+  });
 }
 
 /* ---------------- data ---------------- */
@@ -1477,13 +1592,43 @@ function renderServers() {
   servers.forEach((server) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = `project-item${state.server === server.id ? ' active' : ''}`;
+    const active = state.server === server.id;
+    button.className = `project-item${active ? ' active' : ''}`;
     button.title = `${server.user}@${server.host}:${server.port}`;
-    // The rail has no room for names, so the initial stands in for one.
-    button.innerHTML = `<span class="rail-mark">${esc(server.label.slice(0, 1).toUpperCase())}</span><span class="label">${esc(server.label)}</span><span class="badge">ssh</span>`;
+    if (active) button.setAttribute('aria-current', 'true');
+    // The rail has no room for names, so the initial stands in for one. The
+    // ping mark answers "is it reachable and how fast" without opening it.
+    const ping = state.serverPing[server.id];
+    button.innerHTML = `<span class="rail-mark">${esc(server.label.slice(0, 1).toUpperCase())}</span><span class="label">${esc(server.label)}</span><span class="server-ping ${
+      !ping ? 'unknown' : ping.ok ? 'on' : 'off'
+    }" data-ping="${esc(server.id)}" title="${
+      !ping ? 'Not checked yet' : ping.ok ? `Answers in ${ping.ms} ms` : esc(ping.error || 'Not reachable')
+    }" aria-label="${
+      !ping ? 'Not checked yet' : ping.ok ? `Answers in ${ping.ms} milliseconds` : 'Not reachable'
+    }"></span><span class="badge">ssh</span>`;
     button.addEventListener('click', () => selectServer(server.id));
     els.serverList.append(button);
   });
+}
+
+/**
+ * One cheap `true` per server, so the sidebar can show a dot and a latency
+ * instead of a status that only exists after a manual read. Never blocks the
+ * interface: the marks fill in as the answers arrive.
+ */
+async function pingServers() {
+  const servers = state.servers || [];
+  await Promise.all(
+    servers.map(async (server) => {
+      const result = await api.serverPing(server.id);
+      state.serverPing[server.id] = result.ok ? { ok: true, ms: result.ms, at: Date.now() } : { ok: false, error: result.error, at: Date.now() };
+      const mark = els.serverList.querySelector(`[data-ping="${server.id}"]`);
+      if (!mark) return;
+      mark.className = `server-ping ${result.ok ? 'on' : 'off'}`;
+      mark.title = result.ok ? `Answers in ${result.ms} ms` : result.error || 'Not reachable';
+      mark.setAttribute('aria-label', result.ok ? `Answers in ${result.ms} milliseconds` : 'Not reachable');
+    }),
+  );
 }
 
 async function selectServer(id) {
@@ -1632,6 +1777,7 @@ async function loadServerTab() {
     return;
   }
   state.serverBusy.add(key);
+  state.jobTab = tab;
   delete state.serverData[`${tab}:error`];
   renderMain();
 
@@ -1718,7 +1864,14 @@ function renderServerMain() {
     els.main,
     `
     <div class="header">
-      <h2>${esc(server.label)}</h2>
+      <div class="title-block">
+        <nav class="crumbs" aria-label="Breadcrumb">
+          <button type="button" class="crumb" data-sact="close">Servers</button>
+          <span class="sep" aria-hidden="true">/</span>
+          <span class="crumb current" aria-current="page">${esc(SERVER_TAB_LABELS[tab] || tab)}</span>
+        </nav>
+        <h2>${esc(server.label)}</h2>
+      </div>
       <span class="chip">${esc(server.user)}@${esc(server.host)}:${esc(server.port)}</span>
       <span class="spacer"></span>
       <span class="busy" id="tab-read-at" title="When this tab last read from the server">${esc(staleCaption(tab))}</span>
@@ -1734,6 +1887,8 @@ function renderServerMain() {
       <button class="btn" data-sact="close">Close</button>
     </div>
 
+    <div class="job-strip" id="job-strip" hidden></div>
+
     <div class="server-layout">
       <nav class="server-side" aria-label="Sections of this server">
         ${SERVER_TAB_GROUPS.map(
@@ -1745,7 +1900,7 @@ function renderServerMain() {
             .join('')}`,
         ).join('')}
       </nav>
-      <div class="server-pane" id="server-body">${renderServerBody(server, tab)}</div>
+      <div class="server-pane${pending && state.serverData[tab] ? ' is-refreshing' : ''}" id="server-body">${renderServerBody(server, tab)}</div>
     </div>`,
   );
 
@@ -1760,6 +1915,7 @@ function renderServerMain() {
     }),
   );
   wireServerInputs();
+  renderJobStrip();
 }
 
 function renderServerBody(server, tab) {
@@ -1778,7 +1934,14 @@ function renderServerBody(server, tab) {
       </div>`;
   }
   if (!data[tab]) {
-    return `<p class="busy row-center"><span class="spinner"></span> Asking ${esc(server.host)}…</p>`;
+    // A skeleton in the shape of what is coming, instead of one line that
+    // leaves the pane looking empty while the server answers.
+    return `<div class="skeleton" aria-busy="true">
+      <span class="sr-only">Reading from ${esc(server.host)}</span>
+      <span class="skeleton-row w-70"></span><span class="skeleton-row w-92"></span>
+      <span class="skeleton-row w-84"></span><span class="skeleton-row w-60"></span>
+      <p class="busy row-center"><span class="spinner"></span> Asking ${esc(server.host)}…</p>
+    </div>`;
   }
   if (tab === 'overview') return serverOverviewBody(data.overview);
   if (tab === 'system') return serverSystemBody(data.system);
@@ -1993,6 +2156,26 @@ function processRows(list, filter, sort) {
 
 /* ---------------- accounts, groups and sudo ---------------- */
 
+/** The account table's columns, each sortable by clicking its heading. */
+const USER_COLUMNS = [
+  ['name', 'Account'],
+  ['uid', 'UID'],
+  ['type', 'Type'],
+  ['group', 'Primary group'],
+  ['shell', 'Shell'],
+  ['status', 'Status'],
+];
+
+function sortHeader(key, label) {
+  const active = state.userSort.key === key;
+  const dir = state.userSort.dir;
+  return `<th id="th-${key}" aria-sort="${active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort${
+    active ? ' active' : ''
+  }" data-sact="user-sort" data-key="${key}">${esc(label)}${
+    active ? icon(dir === 'asc' ? 'arrow-up' : 'arrow-down', { size: 11 }) : ''
+  }</button></th>`;
+}
+
 function serverUsersBody(result) {
   const data = result || {};
   const users = data.users || [];
@@ -2006,15 +2189,23 @@ function serverUsersBody(result) {
   const panels = {
     users: `
       <div class="logs-bar">
-        <input class="text-input" id="user-filter" placeholder="Filter accounts by name, uid, group or shell…" value="${esc(
+        <input class="text-input" id="user-filter" aria-label="Filter accounts" placeholder="Filter accounts by name, uid, group or shell…" value="${esc(
           state.userFilter,
         )}" autocomplete="off" spellcheck="false" />
         <button class="btn primary" data-sact="user-create">Create user</button>
-        <span class="busy">Click Details on a row for its full name, account type, groups and login details.</span>
+        <span class="spacer"></span>
+        <button class="btn icon-only" data-sact="grid-density" title="${
+          state.density === 'compact' ? 'Use comfortable rows' : 'Use compact rows'
+        }" aria-label="${
+          state.density === 'compact' ? 'Use comfortable rows' : 'Use compact rows'
+        }" aria-pressed="${state.density === 'compact'}">${icon('menu')}</button>
+        <span class="busy">Click a row for its full name, account type, groups and login details.</span>
       </div>
       <div class="table-wrap">
-        <table class="grid" id="users-table">
-          <thead><tr><th>Account</th><th>UID</th><th>Type</th><th>Primary group</th><th>Shell</th><th>Status</th><th></th></tr></thead>
+        <table class="grid" id="users-table" data-density="${state.density}">
+          <thead><tr>${USER_COLUMNS.map(([key, label]) =>
+            sortHeader(key, label),
+          ).join('')}<th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="user-rows">${userRows(users, state.userFilter, data.whoami)}</tbody>
         </table>
       </div>`,
@@ -2256,15 +2447,58 @@ function accountByName(name) {
   return users.find((user) => user.name === name) || null;
 }
 
+/** How each sortable column reads a value out of an account. */
+const USER_SORT_KEYS = {
+  name: (user) => user.name,
+  uid: (user) => user.uid,
+  type: (user) => (user.sudo ? 0 : user.system ? 2 : 1),
+  group: (user) => user.primaryGroup || '',
+  shell: (user) => user.shell || '',
+  status: (user) => user.status || '',
+};
+
+function sortUsers(users) {
+  const { key, dir } = state.userSort;
+  const read = USER_SORT_KEYS[key] || USER_SORT_KEYS.uid;
+  const factor = dir === 'desc' ? -1 : 1;
+  return [...users].sort((a, b) => {
+    const left = read(a);
+    const right = read(b);
+    const order = left < right ? -1 : left > right ? 1 : 0;
+    return order * factor || a.name.localeCompare(b.name);
+  });
+}
+
+/** The secondary row actions, which now live behind one menu button. */
+function userActions(user, self, locked) {
+  const name = esc(user.name);
+  const items = [
+    `<button class="btn" role="menuitem" data-sact="user-edit" data-name="${name}">Edit details</button>`,
+    `<button class="btn" role="menuitem" data-sact="user-password" data-name="${name}">Change password…</button>`,
+    `<button class="btn" role="menuitem" data-sact="user-keys" data-name="${name}">SSH keys…</button>`,
+  ];
+  if (!self && !user.system) {
+    items.push(
+      `<button class="btn" role="menuitem" data-sact="user-lock" data-name="${name}" data-locked="${
+        locked ? '1' : '0'
+      }">${locked ? 'Unlock account' : 'Lock account'}</button>`,
+    );
+    items.push(`<button class="btn danger" role="menuitem" data-sact="user-delete" data-name="${name}">Delete account…</button>`);
+  }
+  return items.join('');
+}
+
 function userRows(users, filter, whoami) {
   const needle = String(filter || '').trim().toLowerCase();
-  const shown = (users || []).filter(
-    (user) =>
-      !needle ||
-      user.name.toLowerCase().includes(needle) ||
-      String(user.uid).includes(needle) ||
-      (user.primaryGroup || '').toLowerCase().includes(needle) ||
-      (user.shell || '').toLowerCase().includes(needle),
+  const shown = sortUsers(
+    (users || []).filter(
+      (user) =>
+        !needle ||
+        user.name.toLowerCase().includes(needle) ||
+        String(user.uid).includes(needle) ||
+        (user.primaryGroup || '').toLowerCase().includes(needle) ||
+        (user.shell || '').toLowerCase().includes(needle),
+    ),
   );
   if (!shown.length) return '<tr><td colspan="7" class="busy">No account matches that filter.</td></tr>';
 
@@ -2272,9 +2506,10 @@ function userRows(users, filter, whoami) {
     .map((user) => {
       const self = user.name === whoami;
       const locked = user.locked || user.status === 'locked';
+      const name = esc(user.name);
       return `
-        <tr>
-          <td><span class="mono">${esc(user.name)}</span>${
+        <tr class="row-link" data-user="${name}" tabindex="0">
+          <td><span class="mono">${name}</span>${
             user.gecos ? `<span class="row-note">${esc(user.gecos)}</span>` : ''
           }<span class="row-note">${esc(user.home || '')} · last login ${esc(user.lastLogin || 'never')}</span></td>
           <td class="mono">${user.uid}</td>
@@ -2291,18 +2526,13 @@ function userRows(users, filter, whoami) {
             user.sudo ? '<span class="chip">sudo</span>' : ''
           }</td>
           <td class="row-actions">
-            <button class="btn" data-sact="user-details" data-name="${esc(user.name)}">Details</button>
-            <button class="btn" data-sact="user-edit" data-name="${esc(user.name)}">Edit</button>
-            <button class="btn" data-sact="user-password" data-name="${esc(user.name)}">Password</button>
-            <button class="btn" data-sact="user-keys" data-name="${esc(user.name)}" title="SSH authorized keys">Keys</button>
-            ${
-              self
-                ? '<span class="chip">this app</span>'
-                : user.system
-                  ? '<span class="chip">system account</span>'
-                  : `<button class="btn" data-sact="user-lock" data-name="${esc(user.name)}" data-locked="${locked ? '1' : '0'}">${locked ? 'Unlock' : 'Lock'}</button>
-                   <button class="btn danger" data-sact="user-delete" data-name="${esc(user.name)}">Delete</button>`
-            }
+            <span class="actions-inline">
+              <button class="btn" data-sact="user-details" data-name="${name}" aria-label="Details for ${name}">Details</button>
+              <span class="menu-wrap">
+                <button class="btn icon-only" data-sact="user-menu" data-name="${name}" aria-haspopup="menu" aria-expanded="false" title="More actions" aria-label="More actions for ${name}">${icon('more')}</button>
+                <span class="row-menu" role="menu" hidden>${userActions(user, self, locked)}</span>
+              </span>
+            </span>
           </td>
         </tr>`;
     })
@@ -4490,6 +4720,9 @@ async function runConsoleCommand() {
 async function onServerAction(act, trigger) {
   const server = selectedServer();
   if (!server) return;
+  // Anything an action asks the server belongs to the tab that is open: the
+  // job strip groups by tab from this mark.
+  state.jobTab = state.serverTab;
 
   // Registered actions first — see src/renderer/actions/ — then the switch for
   // the domains that have not been moved yet.
@@ -5696,6 +5929,12 @@ async function boot() {
   });
   applySidebar();
   els.main.addEventListener('click', (event) => {
+    // A row is a link to its own drawer; its buttons still do their own thing.
+    const row = event.target.closest('tr[data-user]');
+    if (row && !event.target.closest('button, a, input, select, label')) {
+      onServerAction('user-details', { dataset: { name: row.dataset.user } });
+      return;
+    }
     const trigger = event.target.closest('[data-act]');
     if (trigger && !trigger.disabled) {
       onAction(trigger.dataset.act);
@@ -5715,9 +5954,37 @@ async function boot() {
     const result = await api.openRoot();
     if (!result.ok) toast(result.error, 'bad');
   });
+  // A row that opens a drawer must be reachable from the keyboard too.
+  els.main.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const row = event.target.closest && event.target.closest('tr[data-user]');
+    if (!row || event.target !== row) return;
+    event.preventDefault();
+    onServerAction('user-details', { dataset: { name: row.dataset.user } });
+  });
+
+  // A row menu closes as soon as the click lands anywhere else.
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('.menu-wrap')) return;
+    document.querySelectorAll('.row-menu').forEach((node) => {
+      node.hidden = true;
+    });
+    document.querySelectorAll('[data-sact="user-menu"]').forEach((node) => node.setAttribute('aria-expanded', 'false'));
+  });
+
   document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openPalette();
+      return;
+    }
     if (event.key === 'Escape' && !els.panel.hidden) closeModal();
   });
+
+  // The job strip is fed by the main process as each command starts and ends.
+  api.onJob((job) => recordJob(job));
+  pingServers();
+  window.setInterval(pingServers, 60000);
   window.addEventListener('resize', () => {
     if (state.serverTab === 'terminal' && state.terminal.term && state.terminal.fit) state.terminal.fit.fit();
   });

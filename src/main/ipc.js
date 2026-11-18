@@ -98,6 +98,20 @@ function register(mainWindow) {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
   };
 
+  // What is running on the server, as it happens: the job strip reads this.
+  ssh.onJob((job) => send('server:job', job));
+
+  ipcMain.handle('server:ping', (_event, id) =>
+    guard(async () => {
+      const server = serverById(id);
+      if (!server) return { ok: false, error: 'That server is not configured any more.' };
+      const started = Date.now();
+      const result = await ssh.run(server, 'true', { timeoutMs: 8000, quiet: true });
+      if (result.code !== 0) return { ok: false, error: ssh.describeFailure(result) };
+      return { ok: true, ms: Date.now() - started };
+    }),
+  );
+
   ipcMain.handle('app:info', () =>
     guard(async () => {
       const dockerInfo = await docker.info();

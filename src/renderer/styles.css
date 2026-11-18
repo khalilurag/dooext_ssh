@@ -1382,7 +1382,7 @@ td.row-actions {
 }
 
 #users-table th:nth-child(1) {
-  width: 17%;
+  width: 24%;
 }
 
 #users-table th:nth-child(2) {
@@ -1390,11 +1390,11 @@ td.row-actions {
 }
 
 #users-table th:nth-child(3) {
-  width: 11%;
+  width: 10%;
 }
 
 #users-table th:nth-child(4) {
-  width: 13%;
+  width: 12%;
 }
 
 #users-table th:nth-child(5) {
@@ -1402,11 +1402,11 @@ td.row-actions {
 }
 
 #users-table th:nth-child(6) {
-  width: 9%;
+  width: 11%;
 }
 
 #users-table th:last-child {
-  width: 29%;
+  width: 22%;
 }
 
 #users-table td {
@@ -1416,13 +1416,20 @@ td.row-actions {
 }
 
 #users-table td.row-actions {
-  /* The shared rule gives a button cell 1% of the width so other tables keep
-     their buttons on one line; here the column is fixed, so the cell fills it
-     and the buttons wrap inside. */
+  /* A flexed <td> stops being a table cell and shrinks to its buttons; the
+     cell stays a cell and the flex row lives inside it. */
+  display: table-cell;
   width: auto;
-  flex-wrap: wrap;
-  white-space: normal;
+  white-space: nowrap;
   overflow: visible;
+  text-align: right;
+}
+
+.actions-inline {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 /* The Settings server list has the same problem: four buttons, and a host name
@@ -1628,67 +1635,89 @@ textarea:focus-visible {
 
 /* A panel takes the main pane's place: same column, same padding, scrolling
    with the page instead of over it. */
+/* ---------- the drawer ---------- */
+
 .panel-root {
-  grid-column: 2;
-  grid-row: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 26px 32px;
-  background: var(--bg);
-  border-top-left-radius: 14px;
-  border-bottom-left-radius: 14px;
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  justify-content: flex-end;
+  background: rgb(21 6 39 / 45%);
 }
 
 .panel-root[hidden] {
   display: none;
 }
 
-.main[hidden] {
-  display: none;
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+}
+
+body.drawer-open {
+  overflow: hidden;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(18px);
+    opacity: 0.5;
+  }
 }
 
 .panel {
+  position: relative;
+  width: min(600px, 96vw);
+  height: 100%;
+  max-width: none;
+  max-height: 100%;
   background: var(--surface-1);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  max-width: 720px;
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-3);
   display: flex;
   flex-direction: column;
+  animation: drawer-in var(--motion-base) var(--ease-out);
+  outline: none;
 }
 
 .panel.wide {
-  max-width: 1000px;
+  width: min(760px, 98vw);
 }
 
-.panel header {
+.panel > header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding: 20px 24px 4px;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
 }
 
-.panel header h3 {
-  margin: 0;
-  font-size: 19px;
+.panel > header p {
+  margin: 4px 0 0;
+  font-size: var(--text-12);
+  color: var(--text-soft);
+  max-width: 52ch;
 }
 
-.panel header p {
-  margin: 6px 0 0;
-  color: var(--ink-soft);
-  font-size: 13px;
-  line-height: 1.5;
+.panel > .body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-5);
 }
 
-.panel .body {
-  padding: 18px 24px 6px;
-}
-
-.panel footer {
+.panel > footer {
+  position: sticky;
+  bottom: 0;
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 8px 24px 20px;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
 }
 
 /* ---------- toasts ---------- */
@@ -1949,4 +1978,418 @@ svg.icon {
 
 .toasts-alerts {
   bottom: 72px;
+}
+
+/* ---------- header: breadcrumb, sticky toolbar ---------- */
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--surface-1);
+}
+
+.title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title-block h2 {
+  margin: 0;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-11);
+  color: var(--text-soft);
+}
+
+.crumb {
+  border: 0;
+  background: none;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font: inherit;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.crumb.current {
+  color: var(--text);
+  font-weight: 600;
+  cursor: default;
+}
+
+/* ---------- job strip ---------- */
+
+.job-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--text-11);
+  color: var(--text-soft);
+  min-width: 0;
+}
+
+.job-strip[hidden] {
+  display: none;
+}
+
+.job-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.job-state.ok {
+  color: var(--ok-strong);
+}
+
+.job-state.bad {
+  color: var(--bad-strong);
+}
+
+.job-command {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  color: var(--text-muted);
+}
+
+.job-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- skeletons and the refreshing veil ---------- */
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+}
+
+.skeleton-row {
+  display: block;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--surface-3), var(--surface-4), var(--surface-3));
+  background-size: 200% 100%;
+  animation: skeleton-sweep 1.4s var(--ease-in-out) infinite;
+}
+
+.w-60 { width: 60%; }
+.w-70 { width: 70%; }
+.w-84 { width: 84%; }
+.w-92 { width: 92%; }
+
+@keyframes skeleton-sweep {
+  from { background-position: 120% 0; }
+  to { background-position: -20% 0; }
+}
+
+.server-pane {
+  position: relative;
+  transition: opacity var(--motion-base) var(--ease-out);
+}
+
+.server-pane.is-refreshing {
+  opacity: 0.55;
+}
+
+.server-pane.is-refreshing::after {
+  content: "Refreshing…";
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: var(--text-11);
+  color: var(--text-soft);
+  background: var(--surface-1);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- sidebar health ---------- */
+
+.server-ping {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-left: 2px;
+  background: var(--shell-status-off);
+}
+
+.server-ping.on { background: var(--shell-status-on); }
+.server-ping.off { background: var(--bad); }
+
+.app.collapsed .server-ping {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 6px;
+  height: 6px;
+}
+
+/* ---------- command palette ---------- */
+
+.palette-root {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgb(21 6 39 / 45%);
+}
+
+.palette-root[hidden] {
+  display: none;
+}
+
+.palette-scrim {
+  position: absolute;
+  inset: 0;
+}
+
+.palette {
+  position: relative;
+  width: min(620px, 92vw);
+  max-height: 66vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.palette-search .text-input {
+  border: 0;
+  background: transparent;
+  height: 34px;
+  font-size: var(--text-15);
+  flex: 1;
+}
+
+.palette-search .text-input:focus {
+  outline: none;
+}
+
+.palette-icon {
+  color: var(--text-faint);
+  font-size: var(--text-15);
+}
+
+.palette-search kbd {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: var(--text-11);
+  color: var(--text-soft);
+}
+
+.palette-list {
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.palette-group {
+  margin: 8px 8px 4px;
+  font-size: var(--text-11);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--text-faint);
+}
+
+.palette-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  text-align: left;
+  font-size: var(--text-13);
+  color: var(--text);
+}
+
+.palette-row.active {
+  background: var(--surface-3);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.palette-label {
+  font-weight: 600;
+}
+
+.palette-hint {
+  color: var(--text-soft);
+  font-size: var(--text-12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-empty {
+  margin: 10px;
+  color: var(--text-soft);
+  font-size: var(--text-13);
+}
+
+/* Scrollbars: no arrow buttons, and a thin thumb that matches the theme. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.panel > footer .btn {
+  padding: 5px 9px;
+}
+
+/* ---------- data grid ---------- */
+
+.table-wrap table.grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-2);
+}
+
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.th-sort:hover,
+.th-sort.active {
+  color: var(--text);
+}
+
+tbody tr.row-link {
+  cursor: pointer;
+}
+
+tbody tr.row-link:hover {
+  background: var(--surface-2);
+}
+
+tbody tr.row-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.row-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 178px;
+  padding: 4px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-2);
+}
+
+.row-menu[hidden] {
+  display: none;
+}
+
+.row-menu .btn {
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  background: none;
+}
+
+.row-menu .btn:hover {
+  background: var(--surface-3);
+}
+
+table.grid[data-density="comfortable"] td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+#users-table th:last-child,
+#users-table td:last-child {
+  width: 22%;
+}
+
+#users-table th:first-child,
+#users-table td:first-child {
+  width: 24%;
 }

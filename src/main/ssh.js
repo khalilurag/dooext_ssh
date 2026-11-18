@@ -224,6 +224,49 @@ function shellQuote(value) {
   return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
+/**
+ * Every command dooext sends can be reported to the window, so the tab can show
+ * what is actually running on the server and how long it took. A command that
+ * carries a secret (a password, a key, an authorized_keys line) is reported as
+ * a redacted line rather than copied into the interface or a log.
+ */
+const jobListeners = new Set();
+const SECRET_COMMAND = /chpasswd|authorized_keys|base64 -d|ssh-(ed25519|rsa|dss)/i;
+
+/** One line, no secrets, short enough for a strip: what the job strip shows. */
+function redactCommand(command) {
+  const text = String(command == null ? '' : command).replace(/\s+/g, ' ').trim();
+  const safe = SECRET_COMMAND.test(text) ? text.replace(/[A-Za-z0-9+/=]{32,}/g, '•••') : text;
+  return safe.length > 160 ? `${safe.slice(0, 160)}…` : safe;
+}
+
+function onJob(listener) {
+  jobListeners.add(listener);
+  return () => jobListeners.delete(listener);
+}
+
+function emitJob(payload) {
+  for (const listener of jobListeners) {
+    try {
+      listener(payload);
+    } catch {
+      // A reporting listener must never break the command it reports on.
+    }
+  }
+}
+
+function observed(kind, fn) {
+  return async (server, command, options = {}) => {
+    const quiet = Boolean(options.quiet);
+    const startedAt = Date.now();
+    const shared = { kind, serverId: server && server.id, host: server && server.host, command: redactCommand(command), startedAt };
+    if (!quiet) emitJob({ ...shared, phase: 'start' });
+    const result = await fn(server, command, options);
+    if (!quiet) emitJob({ ...shared, phase: 'end', endedAt: Date.now(), code: result && result.code });
+    return result;
+  };
+}
+
 module.exports = {
   OPTIONS,
   session,
@@ -232,11 +275,13 @@ module.exports = {
   connectionArgs,
   copyArgs,
   spawnResult,
-  run,
-  runInput,
-  runSudo,
+  run: observed('run', run),
+  runInput: observed('runInput', runInput),
+  runSudo: observed('runSudo', runSudo),
   upload,
   download,
   describeFailure,
   shellQuote,
+  onJob,
+  redactCommand,
 };

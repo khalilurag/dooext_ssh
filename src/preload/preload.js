@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('dooext', {
   installServerKey: (payload) => ipcRenderer.invoke('servers:installKey', payload),
   browseKey: () => ipcRenderer.invoke('servers:browseKey'),
 
+  serverPing: (id) => ipcRenderer.invoke('server:ping', id),
+  onJob: (handler) => ipcRenderer.on('server:job', (_event, payload) => handler(payload)),
+
   serverOverview: (id) => ipcRenderer.invoke('server:overview', id),
   serverSystemFacts: (id) => ipcRenderer.invoke('server:systemFacts', id),
   serverSetHostname: (id, hostname) => ipcRenderer.invoke('server:setHostname', { id, hostname }),
