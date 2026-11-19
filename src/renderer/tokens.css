@@ -66,10 +66,13 @@
   --text: #1f2233;
   --text-soft: #6b7080;
   --text-muted: #4a4a5c;
-  --text-faint: #9a9ab0;
+  --text-faint: #6e7280;
 
   /* ---------- accent ---------- */
   --accent: #ff4fa3;
+  /* A filled button carries white text, so its pink has to be the darker one:
+     white on #ff4fa3 is 3.04:1, on #d62f83 it is 4.57:1 (WCAG AA). */
+  --accent-fill: #d62f83;
   --accent-strong: #e13b8c;
   --accent-deep: #d94bb0;
   --accent-alt: #a855f7;

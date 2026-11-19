@@ -9,7 +9,7 @@ import { FitAddon } from '../../node_modules/@xterm/addon-fit/lib/addon-fit.mjs'
 
 // Shared building blocks. The shell keeps the state and the wiring; the pieces
 // that are only about markup live in lib/, components/, views/ and actions/.
-import { esc, renderRegion } from './lib/dom.js';
+import { esc, renderRegion, wireRovingNav } from './lib/dom.js';
 import { createToaster } from './components/toast.js';
 import { icon } from './components/icons.js';
 import { hasAction, runAction } from './actions.js';
@@ -1916,6 +1916,7 @@ function renderServerMain() {
   );
   wireServerInputs();
   renderJobStrip();
+  wireRovingNav(els.main.querySelector('.server-side'));
 }
 
 function renderServerBody(server, tab) {
@@ -2107,7 +2108,7 @@ function serverProcessesBody(result) {
   const list = (result && result.processes) || [];
   return `
     <div class="logs-bar">
-      <input class="text-input" id="process-filter" placeholder="Filter by process name, user or command…" value="${esc(state.processFilter)}" autocomplete="off" spellcheck="false" />
+      <input class="text-input" id="process-filter" aria-label="Filter processes" placeholder="Filter by process name, user or command…" value="${esc(state.processFilter)}" autocomplete="off" spellcheck="false" />
       <button class="btn${state.processSort === 'cpu' ? ' primary' : ''}" data-sact="process-sort" data-sort="cpu">Sort by CPU</button>
       <button class="btn${state.processSort === 'mem' ? ' primary' : ''}" data-sact="process-sort" data-sort="mem">Sort by RAM</button>
       <span class="busy">${list.length}${result && result.total && result.total > list.length ? ` of ${result.total}` : ''} processes${
@@ -2588,9 +2589,9 @@ function formModal({ title, description, fields, confirm = 'Save', danger = fals
         const options = (field.options || [])
           .map((option) => `<option value="${esc(option.value)}"${option.value === field.value ? ' selected' : ''}>${esc(option.label)}</option>`)
           .join('');
-        return `<div class="field"><label for="${field.id}">${esc(field.label)}</label><select id="${field.id}">${options}</select>${
-          field.hint ? `<span class="hint">${esc(field.hint)}</span>` : ''
-        }</div>`;
+        return `<div class="field"><label for="${field.id}">${esc(field.label)}</label><select id="${field.id}"${
+          field.hint ? ` aria-describedby="${field.id}-hint"` : ''
+        }>${options}</select>${field.hint ? `<span class="hint" id="${field.id}-hint">${esc(field.hint)}</span>` : ''}</div>`;
       }
       if (field.type === 'textarea') {
         return `<div class="field"><label for="${field.id}">${esc(field.label)}</label><textarea class="text-input" id="${field.id}" rows="3" spellcheck="false" placeholder="${esc(
@@ -2599,9 +2600,9 @@ function formModal({ title, description, fields, confirm = 'Save', danger = fals
       }
       return `<div class="field"><label for="${field.id}">${esc(field.label)}</label><input class="text-input" id="${field.id}" type="${
         field.type || 'text'
-      }" value="${esc(field.value || '')}" placeholder="${esc(field.placeholder || '')}" autocomplete="off" spellcheck="false" />${
-        field.hint ? `<span class="hint">${esc(field.hint)}</span>` : ''
-      }</div>`;
+      }" value="${esc(field.value || '')}" placeholder="${esc(field.placeholder || '')}" autocomplete="off" spellcheck="false"${
+        field.hint ? ` aria-describedby="${field.id}-hint"` : ''
+      } />${field.hint ? `<span class="hint" id="${field.id}-hint">${esc(field.hint)}</span>` : ''}</div>`;
     })
     .join('');
 
@@ -2737,7 +2738,7 @@ function serverServicesBody(result) {
 
   return `
     <div class="logs-bar">
-      <input class="text-input" id="service-filter" placeholder="Filter services by name or description…" value="${esc(state.serviceFilter)}" autocomplete="off" spellcheck="false" />
+              <input class="text-input" id="service-filter" aria-label="Filter services" placeholder="Filter services by name or description…" value="${esc(state.serviceFilter)}" autocomplete="off" spellcheck="false" />
       ${chip('all', 'All', units.length)}${chip('running', 'Running', running)}${chip('failed', 'Failed', failed)}
       <span class="spacer"></span>
       <span class="busy">${units.length} services</span>
@@ -4509,7 +4510,7 @@ function serverJournalBody(result) {
       <button class="btn primary" data-sact="refresh">Apply</button>
     </div>
     <div class="logs-bar">
-      <input class="text-input" id="log-filter" placeholder="Filter these lines…" value="${esc(journal.filter)}" autocomplete="off" spellcheck="false" />
+      <input class="text-input" id="log-filter" aria-label="Filter these log lines" placeholder="Filter these lines…" value="${esc(journal.filter)}" autocomplete="off" spellcheck="false" />
       <button class="btn${journal.follow ? ' primary' : ''}" data-sact="journal-follow">${journal.follow ? 'Following' : 'Follow'}</button>
       <button class="btn${journal.paused ? ' primary' : ''}" data-sact="journal-pause"${journal.follow ? '' : ' disabled'}>${journal.paused ? 'Resume' : 'Pause'}</button>
       <span class="chip ${data.root ? 'ok' : ''}">${data.root ? 'read as root' : 'read as this user'}</span>
@@ -5921,6 +5922,10 @@ async function boot() {
   state.info = info;
   state.servers = info.servers || [];
   renderServers();
+  // The two sidebar columns are list boxes to the keyboard: one tab stop each.
+  wireRovingNav(els.list);
+  wireRovingNav(els.serverList);
+
   els.newProject.addEventListener('click', newProjectModal);
   els.settings.addEventListener('click', () => openSettings());
   els.sidebarToggle.addEventListener('click', () => {

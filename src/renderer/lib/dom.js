@@ -132,6 +132,43 @@ export function trapFocus(root, { onEscape } = {}) {
   };
 }
 
+/**
+ * One tab stop per column of navigation.
+ *
+ * Without this, Tab has to walk every project, every server and all fourteen
+ * sections before it reaches the page. The active item keeps tabindex 0, the
+ * rest go to -1, and the arrow keys move between them — the pattern desktop
+ * list boxes use.
+ */
+export function wireRovingNav(nav) {
+  if (!nav || nav.dataset.roving === 'on') return;
+  nav.dataset.roving = 'on';
+  const items = () => [...nav.querySelectorAll('button:not([disabled])')];
+  const normalize = () => {
+    const list = items();
+    if (!list.length) return;
+    const current = list.find((item) => item.classList.contains('active')) || list[0];
+    list.forEach((item) => item.setAttribute('tabindex', item === current ? '0' : '-1'));
+  };
+  nav.addEventListener('keydown', (event) => {
+    const list = items();
+    if (!list.length) return;
+    const index = list.indexOf(document.activeElement);
+    let next = null;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = list[(index + 1 + list.length) % list.length];
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = list[(index - 1 + list.length) % list.length];
+    else if (event.key === 'Home') next = list[0];
+    else if (event.key === 'End') next = list[list.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    list.forEach((item) => item.setAttribute('tabindex', item === next ? '0' : '-1'));
+    next.focus();
+  });
+  normalize();
+  // The lists are rebuilt on every render, so re-normalise when they change.
+  new MutationObserver(normalize).observe(nav, { childList: true });
+}
+
 /** One listener for a whole list of rows, instead of one per row. */
 export function delegate(root, type, selector, handler) {
   if (!root) return () => {};
