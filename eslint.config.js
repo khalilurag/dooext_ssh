@@ -105,6 +105,13 @@ module.exports = [
     rules: RULES,
   },
   {
+    // Playwright callbacks that run inside the page need the browser globals
+    // next to the Node ones the specs themselves use.
+    files: ['e2e/**/*.js'],
+    languageOptions: { ecmaVersion: 2023, sourceType: 'commonjs', globals: { ...NODE, ...BROWSER } },
+    rules: RULES,
+  },
+  {
     files: ['src/preload/**/*.js'],
     languageOptions: { ecmaVersion: 2023, sourceType: 'commonjs', globals: { ...NODE, ...BROWSER } },
     rules: RULES,

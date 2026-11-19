@@ -12,7 +12,7 @@ changes can be read against what they fixed.
 | Layer | What is used now |
 |---|---|
 | Framework | **None** — vanilla ES modules, no bundler, no transpiler |
-| Renderer modules | `app.js` (orchestration) + `lib/{dom,format,theme}.js`, `components/{toast,icons,palette}.js`, `panels/drawer.js`, `views/console.js`, `actions.js` + `actions/{navigation,grid}.js` |
+| Renderer modules | `app.js` (orchestration) + `lib/{dom,format,theme,sidebar,grid}.js`, `components/{toast,icons,palette}.js`, `panels/drawer.js`, `views/console.js`, `actions.js` + `actions/{navigation,grid}.js` |
 | Styling | `tokens.css` (design tokens) → `utilities.css` (migrated layout helpers) → `styles.css` (components). No raw hex outside `tokens.css`; inline styles were replaced with utilities |
 | Icons | Inline SVG set in `components/icons.js`; no glyphs, no icon dependency |
 | Themes | Light / Dark / System, persisted in `localStorage`, `prefers-color-scheme` honoured, `prefers-reduced-motion` respected |
@@ -52,13 +52,20 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 
 ## 3. Interaction model
 
-- **Navigation**: sidebar (applications + servers) → grouped tab column → sub-tabs, with a
-  **breadcrumb header** and a persistent per-tab toolbar. `Ctrl+K` opens the command palette
-  over servers, tabs, accounts and actions (arrows/Enter/Esc, live filter).
+- **Navigation**: one collapsible column — applications, then every server as a row, with the
+  open server's 14 sections indented under it (grouped under five small-caps headings) and its
+  sub-tabs inside the pane. Collapsing the column is remembered (`dooext.sidebar`), section
+  rows hide while the marks stay, and a **breadcrumb header** plus a persistent per-tab
+  toolbar say where you are. `Ctrl+K` opens the command palette over servers, tabs, accounts
+  and actions (arrows/Enter/Esc, live filter).
 - **Detail views are drawers** (`panels/drawer.js`): the list stays visible, the drawer is a
   `role="dialog"` with a scrim, focus trap, focus return and Esc/overlay close.
 - **Grid**: sortable headers with `aria-sort`, sticky head, density toggle, kebab menu for
   secondary row actions, one primary action per row, row click or Enter opens the drawer.
+- **Column widths**: the account grid paints from a `<colgroup>`, so the sticky head and the
+  body share one set of columns. Drag the edge of a heading (or focus it and press an arrow,
+  16 px a press) to resize; double-click resets. Widths are clamped to 64–900 px and stored
+  per grid in `localStorage` (`dooext.grid.<key>`), so they survive re-renders and reloads.
 - **Refresh**: `renderRegion()` patches a region and restores focused field, caret and scroll
   positions; the last payload stays visible under an `is-refreshing` veil, and first loads use
   a skeleton rather than a blank pane.
@@ -72,8 +79,10 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 ## 4. Accessibility
 
 - `aria-live="polite"` toast region plus a separate assertive `role="alert"` region.
-- Skip link to `#main`; landmarks for the two sidebar columns and the tab column.
-- Roving tabindex + arrow-key navigation for the sidebar columns and the section nav
+- Skip link to `#main`; landmarks for the two sidebar columns, with the section rows part of
+  the server column.
+- Roving tabindex + arrow-key navigation over the sidebar columns — the open server's rows
+  and its sections are one scope — plus the in-pane sub-tabs and every column edge
   (`lib/dom.js: wireRovingNav`), with a MutationObserver so re-renders keep one tab stop.
 - `aria-describedby` hints on form fields, labels on icon-only controls, `aria-expanded` on
   menus, `aria-current` on the active tab, non-colour status text on every chip.
@@ -104,10 +113,11 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 | Check | Result |
 |---|---|
 | `node --check` on every changed module | pass |
-| `npm test` | **98/98** (84 sudo/domain, 4 axe/contrast, 10 hardening) |
+| `npm test` | **105/105** (84 sudo/domain, 4 axe/contrast, 10 hardening, 7 grid/registry) |
 | `npm run smoke` (real Electron boot, `sandbox: true`) | exit 0, `messages: []`, bridge present, 4 stylesheets |
 | `npm run lint` (ESLint 9 flat config) | 0 errors, 28 warnings (unused vars/dead disable comments) |
-| `npx playwright test e2e/shell.spec.js` | **4/4** — boot, clean console, Ctrl+K palette, Settings round trip |
+| `npx playwright test e2e/shell.spec.js` | **6/6** — boot, collapse persistence across a reload, clean console, one nav surface and one tab stop, Ctrl+K palette, Settings round trip |
+| `npx playwright test e2e/grid.spec.js` (`DOOEXT_E2E_SERVER_LABEL=odoo.local`) | **2/2** — one nav column with no second surface; a real drag on the account column survives a reload |
 | Window state + log files on disk | `window-state.json` and JSON-lines `logs/dooext.log` written by real runs |
 | Server-backed Playwright flows | **skipped by design** — need a disposable host (see Deferred) |
 
@@ -115,27 +125,19 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 
 ## 7. Deferred, with reasons
 
-1. **Full flattening of the nav into one column.** The tab column still groups 14 tabs; the
-   palette, breadcrumbs and toolbar cover jumping. Flattening 14 peers into one list made the
-   scan worse in testing, so the grouping stayed.
-2. **Resizable grid columns.** Sort, sticky head, density, kebab and row-click landed;
-   resizing needs per-table persistence and the tables already fit the 940px minimum width.
-3. **The rest of the `onServerAction` switch.** Navigation and grid domains now dispatch
-   through the registry; the remaining domains are still `case` branches, migrated one domain
-   at a time because each needs a live host to prove no behaviour changed.
-4. **Server-backed E2E.** `e2e/remote.spec.js` is written and gated behind
+1. **Server-backed E2E.** `e2e/remote.spec.js` is written and gated behind
    `DOOEXT_E2E_SERVER_LABEL` (+ `DOOEXT_E2E_ALLOW_MUTATIONS=1`). The mission forbids
    destructive actions on the live server, so the account create/promote/demote/delete flow
    has not been executed here. Point it at a throwaway VM to run it.
-5. **axe-core against the running app.** The test evaluates the real `index.html` in jsdom;
+2. **axe-core against the running app.** The test evaluates the real `index.html` in jsdom;
    jsdom cannot lay out the rendered tables, so the grid was audited manually (labels,
    `aria-sort`, focus order) instead.
-6. **Dark-mode visual QA of every view.** Computed colours were verified over CDP; each tab
+3. **Dark-mode visual QA of every view.** Computed colours were verified over CDP; each tab
    was not screenshotted in dark mode after the accent change.
-7. **Code signing certificate.** `win.signingHashAlgorithms` and `verifyUpdateCodeSignature`
+4. **Code signing certificate.** `win.signingHashAlgorithms` and `verifyUpdateCodeSignature`
    are configured, but there is no certificate in this workspace: set `CSC_LINK` and
    `CSC_KEY_PASSWORD` (or `WIN_CSC_*`) in the release environment.
-8. **Update feed.** `build.publish` points at `github.com/dooext/dooext`; it must match the
+5. **Update feed.** `build.publish` points at `github.com/dooext/dooext`; it must match the
    real release repository before an installed build can find updates.
 
 ---
@@ -149,9 +151,9 @@ mode; glyph icons; three-level navigation; detail panels that replaced the main 
 action clutter; no sortable/sticky/resizable tables; toast-only feedback for long jobs; no
 per-server health; and 8 `aria-*` attributes with no focus trap, skip link or keyboard path.
 
-Each of those is now addressed by the sections above, except the four items listed under
-Deferred (resizable columns, complete registry migration, flattened nav, and the gated
-server-backed E2E run).
+Each of those is now addressed by the sections above, except the items listed under Deferred
+(the gated server-backed E2E run, axe over the running app, dark-mode screenshot QA, and the
+signing certificate and update feed).
 
 ### Live evidence collected on `srv_odoo_local` during the pass
 

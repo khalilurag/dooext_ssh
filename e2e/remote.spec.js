@@ -34,7 +34,7 @@ test.describe('a configured server', () => {
     await win.waitForSelector('#server-list');
     const row = win.locator('#server-list .project-item', { hasText: LABEL }).first();
     await row.click();
-    await win.waitForSelector('.server-side');
+    await win.waitForSelector('#server-list [data-stab="users"]');
   });
 
   test.afterAll(async () => {
@@ -42,7 +42,7 @@ test.describe('a configured server', () => {
   });
 
   test('reads the account list and opens an account in the drawer', async () => {
-    await win.locator('.server-side').getByRole('button', { name: 'Users' }).click();
+    await win.locator('#server-list [data-stab="users"]').click();
     await expect(win.locator('#users-table')).toBeVisible({ timeout: 45000 });
     const firstRow = win.locator('tr[data-user]').first();
     await expect(firstRow).toBeVisible();
@@ -55,7 +55,7 @@ test.describe('a configured server', () => {
   });
 
   test('opens a terminal on the host', async () => {
-    await win.locator('.server-side').getByRole('button', { name: 'Terminal' }).click();
+    await win.locator('#server-list [data-stab="terminal"]').click();
     await expect(win.locator('.xterm')).toBeVisible({ timeout: 30000 });
   });
 
@@ -63,7 +63,7 @@ test.describe('a configured server', () => {
     test.skip(!MUTATIONS, 'Set DOOEXT_E2E_ALLOW_MUTATIONS=1 on a disposable server to run this.');
     const name = `dooext-e2e-${Date.now().toString().slice(-6)}`;
 
-    await win.locator('.server-side').getByRole('button', { name: 'Users' }).click();
+    await win.locator('#server-list [data-stab="users"]').click();
     await win.locator('[data-sact="user-create"]').click();
     await win.getByLabel('Username').fill(name);
     await win.locator('.panel button.btn.primary').last().click();

@@ -35,6 +35,21 @@ test.describe('the application shell', () => {
     await expect(win.locator('#new-project')).toBeVisible();
   });
 
+  test('the one nav column collapses and remembers it across a reload', async () => {
+    await win.locator('#sidebar-toggle').click();
+    await expect(win.locator('#app')).toHaveClass(/collapsed/);
+    await expect(win.locator('#sidebar-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+    await win.reload();
+    await win.waitForSelector('#main .header h2', { timeout: 30000 });
+    await expect(win.locator('#app')).toHaveClass(/collapsed/);
+    await expect(win.locator('#sidebar-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+    // Leave the next tests an expanded column, the way a fresh profile looks.
+    await win.locator('#sidebar-toggle').click();
+    await expect(win.locator('#app')).not.toHaveClass(/collapsed/);
+  });
+
   test('has no console errors on boot', async () => {
     const errors = [];
     win.on('console', (message) => {
@@ -44,6 +59,15 @@ test.describe('the application shell', () => {
     await win.waitForSelector('.sidebar');
     await win.waitForSelector('#main .header h2', { timeout: 30000 });
     expect(errors).toEqual([]);
+  });
+
+  test('keeps one nav surface and one tab stop for it', async () => {
+    const columns = win.locator('aside .projects');
+    await expect(columns).toHaveCount(2); // applications and servers, one column each
+    const stops = await win.evaluate(() =>
+      [...document.querySelectorAll('#server-list button')].filter((node) => node.tabIndex === 0).length,
+    );
+    expect(stops).toBeLessThanOrEqual(1);
   });
 
   test('opens the command palette with Ctrl+K and closes it with Escape', async () => {

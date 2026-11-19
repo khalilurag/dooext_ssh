@@ -12,7 +12,7 @@ import { FitAddon } from '../../node_modules/@xterm/addon-fit/lib/addon-fit.mjs'
 import { esc, renderRegion, wireRovingNav } from './lib/dom.js';
 import { createToaster } from './components/toast.js';
 import { icon } from './components/icons.js';
-import { hasAction, runAction } from './actions.js';
+import { registerActions, runAction } from './actions.js';
 import { registerNavigationActions } from './actions/navigation.js';
 import { registerGridActions } from './actions/grid.js';
 import { consoleBody } from './views/console.js';
@@ -21,6 +21,8 @@ import { mountPalette } from './components/palette.js';
 import { duration, ago } from './lib/format.js';
 // The theme is applied from the token sheet, before anything is painted.
 import { initTheme, applyTheme } from './lib/theme.js';
+import { readCollapsed, saveCollapsed } from './lib/sidebar.js';
+import { initGridResizing, gridColgroup } from './lib/grid.js';
 
 /**
  * Renderer. Talks to the main process only through window.dooext (preload).
@@ -116,8 +118,8 @@ const state = {
   files: { root: '', path: '', entries: null, error: null, loading: false, viewer: null },
   progress: null,
   busy: new Set(),
-  // The sidebar folds to an icon rail; the server sections keep their names.
-  sidebarCollapsed: false,
+  // The single nav column folds to an icon rail; the choice is remembered.
+  sidebarCollapsed: readCollapsed(),
 };
 
 const els = {
@@ -160,13 +162,15 @@ const serverApp = {
 registerNavigationActions(serverApp);
 registerGridActions(serverApp);
 
-/** The sidebar folds to a rail: the marks stay, the names go, the tooltips keep them findable. */
+/** The one nav column folds to a rail: the marks stay, the names go, the tooltips keep them findable. */
 function applySidebar() {
   const collapsed = Boolean(state.sidebarCollapsed);
   els.app.classList.toggle('collapsed', collapsed);
+  els.sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
   els.sidebarToggle.innerHTML = icon(collapsed ? 'chevron-right' : 'chevron-left', { size: 14 });
   els.sidebarToggle.title = collapsed ? 'Expand the sidebar' : 'Collapse the sidebar';
   els.sidebarToggle.setAttribute('aria-label', els.sidebarToggle.title);
+  saveCollapsed(collapsed);
 }
 
 /**
@@ -1607,8 +1611,40 @@ function renderServers() {
       !ping ? 'Not checked yet' : ping.ok ? `Answers in ${ping.ms} milliseconds` : 'Not reachable'
     }"></span><span class="badge">ssh</span>`;
     button.addEventListener('click', () => selectServer(server.id));
-    els.serverList.append(button);
+    // One column holds every nav row: the server is a row, and its sections
+    // sit indented under it while it is the one on screen.
+    const group = document.createElement('div');
+    group.className = 'server-group';
+    group.append(button);
+    if (active) group.append(serverSections());
+    els.serverList.append(group);
   });
+}
+
+/** The open server's sections, in the same column as every other nav row. */
+function serverSections() {
+  const list = document.createElement('div');
+  list.className = 'server-sections';
+  list.setAttribute('role', 'group');
+  list.setAttribute('aria-label', 'Sections of this server');
+  SERVER_TAB_GROUPS.forEach((group) => {
+    const caption = document.createElement('p');
+    caption.className = 'server-sub-label';
+    caption.textContent = group.label;
+    list.append(caption);
+    group.tabs.forEach((id) => {
+      const label = SERVER_TAB_LABELS[id] || id.charAt(0).toUpperCase() + id.slice(1);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `server-tab${state.serverTab === id ? ' active' : ''}`;
+      button.dataset.stab = id;
+      button.title = label;
+      button.textContent = label;
+      if (state.serverTab === id) button.setAttribute('aria-current', 'page');
+      list.append(button);
+    });
+  });
+  return list;
 }
 
 /**
@@ -1850,6 +1886,21 @@ async function loadServerTab() {
   if (state.server && state.serverTab === tab) renderMain();
 }
 
+/**
+ * Switch the open server's section. The section rows live in the single nav
+ * column now, so this repaints the column as well as the pane.
+ */
+function selectServerTab(id) {
+  if (!id) return;
+  if (state.serverTab === 'terminal' && id !== 'terminal') closeTerminal();
+  state.serverTab = id;
+  // A follow loop belongs to the tab that started it, never to the next one.
+  stopJournalFollow();
+  renderServers();
+  renderMain();
+  loadServerTab();
+}
+
 function renderServerMain() {
   const server = selectedServer();
   if (!server) {
@@ -1889,34 +1940,11 @@ function renderServerMain() {
 
     <div class="job-strip" id="job-strip" hidden></div>
 
-    <div class="server-layout">
-      <nav class="server-side" aria-label="Sections of this server">
-        ${SERVER_TAB_GROUPS.map(
-          (group) => `<p class="side-group">${esc(group.label)}</p>${group.tabs
-            .map((id) => {
-              const label = SERVER_TAB_LABELS[id] || id.charAt(0).toUpperCase() + id.slice(1);
-              return `<button class="side-tab${tab === id ? ' active' : ''}" data-stab="${id}" type="button" title="${esc(label)}">${esc(label)}</button>`;
-            })
-            .join('')}`,
-        ).join('')}
-      </nav>
-      <div class="server-pane${pending && state.serverData[tab] ? ' is-refreshing' : ''}" id="server-body">${renderServerBody(server, tab)}</div>
-    </div>`,
+    <div class="server-pane${pending && state.serverData[tab] ? ' is-refreshing' : ''}" id="server-body">${renderServerBody(server, tab)}</div>`,
   );
 
-  els.main.querySelectorAll('[data-stab]').forEach((node) =>
-    node.addEventListener('click', () => {
-      if (state.serverTab === 'terminal' && node.dataset.stab !== 'terminal') closeTerminal();
-      state.serverTab = node.dataset.stab;
-      // A follow loop belongs to the tab that started it, never to the next one.
-      stopJournalFollow();
-      renderMain();
-      loadServerTab();
-    }),
-  );
   wireServerInputs();
   renderJobStrip();
-  wireRovingNav(els.main.querySelector('.server-side'));
 }
 
 function renderServerBody(server, tab) {
@@ -2159,22 +2187,25 @@ function processRows(list, filter, sort) {
 
 /** The account table's columns, each sortable by clicking its heading. */
 const USER_COLUMNS = [
-  ['name', 'Account'],
-  ['uid', 'UID'],
-  ['type', 'Type'],
-  ['group', 'Primary group'],
-  ['shell', 'Shell'],
-  ['status', 'Status'],
+  ['name', 'Account', 24],
+  ['uid', 'UID', 6],
+  ['type', 'Type', 10],
+  ['group', 'Primary group', 12],
+  ['shell', 'Shell', 15],
+  ['status', 'Status', 11],
 ];
+const USER_ACTIONS_WIDTH = 22;
 
 function sortHeader(key, label) {
   const active = state.userSort.key === key;
   const dir = state.userSort.dir;
-  return `<th id="th-${key}" aria-sort="${active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort${
+  return `<th id="th-${key}" scope="col" aria-sort="${active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort${
     active ? ' active' : ''
   }" data-sact="user-sort" data-key="${key}">${esc(label)}${
     active ? icon(dir === 'asc' ? 'arrow-up' : 'arrow-down', { size: 11 }) : ''
-  }</button></th>`;
+  }</button><span class="col-resize" role="separator" aria-orientation="vertical" tabindex="0" data-col="${key}" aria-label="Resize the ${esc(
+    label,
+  )} column" title="Drag to resize, double-click to reset"></span></th>`;
 }
 
 function serverUsersBody(result) {
@@ -2203,7 +2234,8 @@ function serverUsersBody(result) {
         <span class="busy">Click a row for its full name, account type, groups and login details.</span>
       </div>
       <div class="table-wrap">
-        <table class="grid" id="users-table" data-density="${state.density}">
+        <table class="grid" id="users-table" data-grid="users" data-density="${state.density}">
+          ${gridColgroup('users', USER_COLUMNS, USER_ACTIONS_WIDTH)}
           <thead><tr>${USER_COLUMNS.map(([key, label]) =>
             sortHeader(key, label),
           ).join('')}<th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -4718,6 +4750,900 @@ async function runConsoleCommand() {
   return undefined;
 }
 
+/**
+ * Every action the server pane can dispatch.
+ *
+ * This used to be a single switch of sixty-odd cases. Each case is a named
+ * handler in this table now, registered with the action registry below, so
+ * `onServerAction` only decides *who* handles an action and a handler stays
+ * next to the views it drives. Cases that shared a body delegate to the
+ * handler that owns it, exactly as `case a: case b:` used to fall through.
+ */
+const SERVER_ACTIONS = {
+  'system-hostname': async ({ server }) => {
+    const input = els.main.querySelector('#system-hostname');
+    const value = ((input && input.value) || '').trim();
+    if (!value) return toast('Type a hostname first.', 'bad');
+    const result = await api.serverSetHostname(server.id, value);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`The hostname is now ${result.hostname}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'system-timezone': async ({ server }) => {
+    const select = els.main.querySelector('#system-timezone');
+    const zone = ((select && select.value) || '').trim();
+    if (!zone) return toast('Pick a time zone first.', 'bad');
+    const result = await api.serverSetTimezone(server.id, zone);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`The time zone is now ${result.timezone}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'power': async ({ server, trigger }) => {
+    const action = trigger.dataset.do;
+    const stopping = action === 'shutdown';
+    const dialog = modal({
+      title: stopping ? `Shut down ${server.label}?` : `Reboot ${server.label}?`,
+      description: stopping
+        ? 'Every container and service on this server stops, and it stays off until somebody starts it again.'
+        : 'Every container and service on this server restarts. The connection drops immediately and dooext cannot tell when the machine is back.',
+      footer: `<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-power">${stopping ? 'Shut down' : 'Reboot'}</button>`,
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-power').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverPower(server.id, action);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(stopping ? `${server.label} is shutting down.` : `${server.label} is rebooting.`, 'ok');
+      state.serverData = {};
+      return undefined;
+    });
+    return undefined;
+  },
+  'terminal-reset': async () => {
+    closeTerminal();
+    renderMain();
+    return undefined;
+  },
+  'files-refresh': async ({ server }) => {
+    await loadServerFiles(server);
+    return undefined;
+  },
+  'files-refresh-pane': (ctx) => runAction('files-enter', ctx),
+  'files-up': (ctx) => runAction('files-enter', ctx),
+  'files-enter': async ({ server, trigger, act }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = state.serverFiles[side];
+    if (act === 'files-refresh-pane') return openServerPane(server, side, pane.path);
+    if (act === 'files-up') return openServerPane(server, side, pane.parent || pane.path);
+    return openServerPane(server, side, absolutePath(pane.path, trigger.dataset.name));
+  },
+  'files-select': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = state.serverFiles[side];
+    const name = trigger.dataset.name;
+    pane.selected = pane.selected.includes(name)
+      ? pane.selected.filter((item) => item !== name)
+      : [...pane.selected, name];
+    renderMain();
+    return undefined;
+  },
+  'files-mkdir': async ({ server, trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = state.serverFiles[side];
+    return formModal({
+      title: `New folder in ${pane.path}`,
+      description: 'mkdir in that folder on the server.',
+      fields: [{ id: 'name', label: 'Folder name', placeholder: 'backup' }],
+      confirm: 'Create',
+      onConfirm: async (values) => {
+        const result = await api.serverFilesMkdir(server.id, pane.path, values.name);
+        return { ...result, message: `Created ${values.name}.` };
+      },
+    });
+  },
+  'files-rename': async ({ server, trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = state.serverFiles[side];
+    const name = pane.selected[0];
+    if (!name) return toast('Tick exactly one entry to rename it.', 'warn');
+    return formModal({
+      title: `Rename ${name}`,
+      description: 'mv inside that folder on the server.',
+      fields: [{ id: 'name', label: 'New name', value: name }],
+      confirm: 'Rename',
+      onConfirm: async (values) => {
+        const result = await api.serverFilesRename(server.id, absolutePath(pane.path, name), values.name);
+        return { ...result, message: `Renamed ${name} to ${values.name}.` };
+      },
+    });
+  },
+  'files-delete': async ({ server, trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = state.serverFiles[side];
+    const names = pane.selected.slice();
+    if (!names.length) return toast('Tick what to delete first.', 'warn');
+    const dialog = modal({
+      title: `Delete ${names.length} entr${names.length === 1 ? 'y' : 'ies'}?`,
+      description: `rm -rf inside ${pane.path} on the server. This cannot be undone.`,
+      body: `<ul class="busy ml-18">${names.map((name) => `<li class="mono">${esc(name)}</li>`).join('')}</ul>`,
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-files-delete">Delete</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-files-delete').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverFilesDelete(
+        server.id,
+        names.map((name) => absolutePath(pane.path, name)),
+      );
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Deleted ${names.length} entr${names.length === 1 ? 'y' : 'ies'}.`, 'ok');
+      await loadServerFiles(server);
+      return undefined;
+    });
+    return undefined;
+  },
+  'files-copy': (ctx) => runAction('files-move', ctx),
+  'files-move': async ({ server, trigger, act }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = state.serverFiles[side];
+    const target = state.serverFiles[side === 'left' ? 'right' : 'left'];
+    const names = pane.selected.slice();
+    if (!names.length) return toast('Tick what to copy or move first.', 'warn');
+    if (!target.path) return toast('The other pane has no folder open yet.', 'bad');
+
+    const paths = names.map((name) => absolutePath(pane.path, name));
+    const result =
+      act === 'files-copy'
+        ? await api.serverFilesCopy(server.id, paths, target.path)
+        : await api.serverFilesMove(server.id, paths, target.path);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(
+      `${act === 'files-copy' ? 'Copied' : 'Moved'} ${names.length} entr${names.length === 1 ? 'y' : 'ies'} to ${target.path}.`,
+      'ok',
+    );
+    await loadServerFiles(server);
+    return undefined;
+  },
+  'storage-scan': async ({ server }) => {
+    const input = els.main.querySelector('#storage-path');
+    const path = ((input && input.value) || state.storagePath || '').trim();
+    if (!path) return toast('Type an absolute folder path first.', 'bad');
+    state.storagePath = path;
+    state.storageUsage = { loading: true, path };
+    renderMain();
+    const result = await api.serverStorageUsage(server.id, path);
+    state.storageUsage = result.ok ? result : { error: result.error || 'That folder could not be read.', path };
+    renderMain();
+    if (!result.ok) toast(result.error, 'bad');
+    return undefined;
+  },
+  'process-sort': async ({ trigger }) => {
+    state.processSort = trigger.dataset.sort === 'mem' ? 'mem' : 'cpu';
+    const data = state.serverData.processes;
+    if (data) {
+      const rows = els.main.querySelector('#process-rows');
+      if (rows) rows.innerHTML = processRows(data.processes, state.processFilter, state.processSort);
+    }
+    renderMain();
+    return undefined;
+  },
+  'process-signal': async ({ server, trigger }) => {
+    const pid = Number(trigger.dataset.pid);
+    const signal = trigger.dataset.signal;
+    const send = async () => {
+      const result = await api.serverSignalProcess(server.id, pid, signal);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Sent SIG${signal} to ${pid}.`, 'ok');
+      await loadServerTab();
+      return undefined;
+    };
+    // SIGTERM lets the process shut down cleanly, so it needs no interrogation.
+    if (signal !== 'KILL') return send();
+    const dialog = modal({
+      title: `Kill process ${pid}?`,
+      description:
+        'SIGKILL cannot be caught or ignored: the process dies immediately and saves nothing it has open. Data loss is possible.',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-kill">Send SIGKILL</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-kill').addEventListener('click', () => {
+      closeModal();
+      send();
+    });
+    return undefined;
+  },
+  'user-create': async ({ server }) => {
+    const data = state.serverData.users || {};
+    const shells = (data.shells || ['/bin/bash']).map((path) => ({ value: path, label: path }));
+    return formModal({
+      title: 'Create a Linux account',
+      description: 'Runs useradd on the server. The password travels as chpasswd data, never on a command line.',
+      fields: [
+        { id: 'name', label: 'Username', placeholder: 'deploy', hint: 'Lowercase letters, digits, - and _' },
+        { id: 'gecos', label: 'Full name', placeholder: 'Deploy user' },
+        { id: 'shell', label: 'Login shell', type: 'select', options: shells, value: shells[0] && shells[0].value },
+        { id: 'home', label: 'Home directory', placeholder: '/home/deploy' },
+        { id: 'password', label: 'Password (optional)', type: 'password' },
+        { id: 'expiryDays', label: 'Password expiry in days (optional)', placeholder: '90' },
+      ],
+      confirm: 'Create',
+      onConfirm: async (values) => {
+        const result = await api.serverCreateUser(server.id, values);
+        return { ...result, message: `Created ${values.name}.` };
+      },
+    });
+  },
+  'user-details': async ({ server, trigger }) => {
+    return openUserPanel(server, trigger.dataset.name);
+  },
+  'user-edit': async ({ server, trigger }) => {
+    const user = accountByName(trigger.dataset.name);
+    if (!user) return toast('That account is gone — refresh.', 'bad');
+    const data = state.serverData.users || {};
+    const shells = (data.shells || [user.shell]).map((path) => ({ value: path, label: path }));
+    return formModal({
+      title: `Edit ${user.name}`,
+      description: 'Changes the full name, home directory or login shell with usermod. The username itself is not renamed.',
+      fields: [
+        { id: 'gecos', label: 'Full name', value: user.gecos || '' },
+        { id: 'home', label: 'Home directory', value: user.home || '' },
+        { id: 'shell', label: 'Login shell', type: 'select', options: shells, value: user.shell },
+      ],
+      onConfirm: async (values) => {
+        const result = await api.serverUpdateUser(server.id, { name: user.name, ...values });
+        return { ...result, message: `Updated ${user.name}.` };
+      },
+    });
+  },
+  'user-lock': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    const lock = trigger.dataset.locked !== '1';
+    trigger.disabled = true;
+    const result = await api.serverLockUser(server.id, name, lock);
+    trigger.disabled = false;
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`${lock ? 'Locked' : 'Unlocked'} ${name}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'user-password': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    return formModal({
+      title: `Password for ${name}`,
+      description: 'Sent to chpasswd as base64 over stdin, so it never appears in a command line or in this app\u2019s output.',
+      fields: [
+        { id: 'password', label: 'New password', type: 'password' },
+        { id: 'expiryDays', label: 'Password expiry in days (optional)', placeholder: '90' },
+      ],
+      confirm: 'Set password',
+      onConfirm: async (values) => {
+        const result = await api.serverUserPassword(server.id, name, values.password);
+        if (!result.ok) return result;
+        if (values.expiryDays) await api.serverUserExpiry(server.id, name, values.expiryDays);
+        return { ...result, message: `Password changed for ${name}.` };
+      },
+    });
+  },
+  'user-expiry': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    return formModal({
+      title: `Password expiry for ${name}`,
+      description: 'chage -M: how many days a password may be used before it must be changed.',
+      fields: [{ id: 'days', label: 'Days', placeholder: '90' }],
+      confirm: 'Apply',
+      onConfirm: async (values) => {
+        const result = await api.serverUserExpiry(server.id, name, values.days);
+        return { ...result, message: `${name} must change the password every ${values.days} days.` };
+      },
+    });
+  },
+  'user-keys': async ({ server, trigger }) => {
+    return openKeysModal(server, trigger.dataset.name);
+  },
+  'user-delete': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    const dialog = modal({
+      title: `Delete ${name}?`,
+      description: 'Runs userdel on the server. The account this app is connected as, root, and system accounts cannot be deleted.',
+      body: '<label class="checkbox"><input type="checkbox" id="delete-home" /> Also delete the home directory and mail spool (-r)</label>',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-delete-user">Delete</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-delete-user').addEventListener('click', async () => {
+      const checkbox = dialog.querySelector('#delete-home');
+      closeModal();
+      const result = await api.serverDeleteUser(server.id, { name, removeHome: !!(checkbox && checkbox.checked) });
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Deleted ${name}.`, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'group-create': async ({ server }) => {
+    return formModal({
+      title: 'Create a group',
+      description: 'Runs groupadd on the server.',
+      fields: [{ id: 'name', label: 'Group name', placeholder: 'deploy' }],
+      confirm: 'Create',
+      onConfirm: async (values) => {
+        const result = await api.serverCreateGroup(server.id, values.name);
+        return { ...result, message: `Created group ${values.name}.` };
+      },
+    });
+  },
+  'group-rename': async ({ server, trigger }) => {
+    const name = trigger.dataset.group;
+    return formModal({
+      title: `Rename ${name}`,
+      description: 'groupmod -n. sudo, admin and root cannot be renamed.',
+      fields: [{ id: 'newName', label: 'New group name', value: name }],
+      confirm: 'Rename',
+      onConfirm: async (values) => {
+        const result = await api.serverRenameGroup(server.id, name, values.newName);
+        return { ...result, message: `${name} is now ${values.newName}.` };
+      },
+    });
+  },
+  'group-delete': async ({ server, trigger }) => {
+    const name = trigger.dataset.group;
+    const dialog = modal({
+      title: `Delete group ${name}?`,
+      description: 'groupdel refuses while the group is somebody\u2019s primary group, and the app refuses when it still has members.',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-delete-group">Delete group</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-delete-group').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverDeleteGroup(server.id, name);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Deleted group ${name}.`, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'group-members': async ({ server, trigger }) => {
+    return openGroupModal(server, trigger.dataset.group);
+  },
+  'sudo-grant': async ({ server }) => {
+    const data = state.serverData.users || {};
+    const sudoMembers = (data.sudo && data.sudo.members) || [];
+    const candidates = (data.users || [])
+      // nobody (uid 65534) and service accounts with nologin shells are not
+      // people, and adding them to sudo would only be a way to lose the box.
+      .filter(
+        (user) =>
+          !sudoMembers.includes(user.name) &&
+          !user.system &&
+          user.uid < 60000 &&
+          !/(nologin|false|sync|shutdown|halt)$/.test(user.shell || ''),
+      )
+      .map((user) => ({ value: user.name, label: user.name }));
+    if (!candidates.length) return toast('Every regular account already has sudo.', 'warn');
+    return formModal({
+      title: 'Grant sudo access',
+      description: 'Adds the account to the sudo group on the server.',
+      fields: [{ id: 'name', label: 'Account', type: 'select', options: candidates, value: candidates[0].value }],
+      confirm: 'Grant sudo',
+      onConfirm: async (values) => {
+        const result = await api.serverGrantSudo(server.id, values.name);
+        return { ...result, message: `${values.name} has sudo access.` };
+      },
+    });
+  },
+  'sudo-revoke': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    const dialog = modal({
+      title: `Remove sudo from ${name}?`,
+      description: 'Leaves the sudo group and removes /etc/sudoers.d/<name> if it exists. The last sudo account cannot be removed.',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-revoke">Revoke sudo</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-revoke').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverRevokeSudo(server.id, name);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`${name} no longer has sudo.`, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'sudo-validate': async ({ server }) => {
+    const result = await api.serverValidateSudoers(server.id);
+    if (!result.ok) return toast(`sudoers: ${result.error}`, 'bad');
+    toast('sudoers is valid.', 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'share-open': async ({ trigger }) => {
+    const opened = await api.openExternal(trigger.dataset.url);
+    if (!opened.ok) return toast(opened.error || 'That link could not be opened.', 'bad');
+    return undefined;
+  },
+  'share-panel': async ({ server, trigger }) => {
+    try {
+      return await openSharePanel(server, trigger.dataset.container);
+    } catch (error) {
+      return toast(`The share panel failed: ${String((error && error.message) || error)}`, 'bad');
+    }
+  },
+  'install-docker': async ({ server }) => {
+    toast('Installing Docker Engine on the server — this takes a minute.');
+    const result = await api.serverDockerInstall(server.id);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`Docker ${result.version} is running on ${server.host}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'service': async ({ server, trigger }) => {
+    const unit = trigger.dataset.unit;
+    const action = trigger.dataset.do;
+    trigger.disabled = true;
+    const result = await api.serverServiceAction(server.id, unit, action);
+    trigger.disabled = false;
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`${action} ${unit}`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'journal-follow': async () => {
+    state.journal.follow = !state.journal.follow;
+    if (state.journal.follow) state.journal.paused = false;
+    renderMain();
+    if (state.journal.follow) {
+      await refreshJournal();
+      startJournalFollow();
+    } else {
+      stopJournalFollow();
+    }
+    return undefined;
+  },
+  'journal-pause': async () => {
+    state.journal.paused = !state.journal.paused;
+    renderMain();
+    if (state.journal.paused) stopJournalFollow();
+    else {
+      await refreshJournal();
+      startJournalFollow();
+    }
+    return undefined;
+  },
+  'service-state': async ({ trigger }) => {
+    state.serviceState = trigger.dataset.state || 'all';
+    const units = (state.serverData.services || {}).units || [];
+    els.main.querySelectorAll('[data-sact="service-state"]').forEach((node) => {
+      node.classList.toggle('primary', node.dataset.state === state.serviceState);
+    });
+    const rows = els.main.querySelector('#service-rows');
+    if (rows) rows.innerHTML = serviceRows(units, state.serviceFilter, state.serviceState);
+    return undefined;
+  },
+  'service-logs': async ({ server, trigger }) => {
+    const unit = trigger.dataset.unit;
+    const result = await api.serverServiceLogs(server.id, unit, 200);
+    const dialog = modal({
+      title: `Logs — ${unit}`,
+      description: `Last 200 lines from journalctl on ${esc(server.host)}.`,
+      body: `<div class="logs"><pre>${esc(result.text || result.error || '(no output)')}</pre></div>`,
+      footer: '<button class="btn primary" data-close>Close</button>',
+      wide: true,
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    return undefined;
+  },
+  'container': async ({ server, trigger }) => {
+    const container = trigger.dataset.container;
+    const action = trigger.dataset.do;
+    trigger.disabled = true;
+    const result = await api.serverContainerAction(server.id, container, action);
+    trigger.disabled = false;
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`${action} ${container}`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'container-detail': async ({ server, trigger }) => {
+    await openContainerDetail(server, trigger.dataset.container);
+    return undefined;
+  },
+  'container-remove': async ({ server, trigger }) => {
+    const container = trigger.dataset.container;
+    const dialog = modal({
+      title: `Remove ${container}?`,
+      description: `Removes the container on ${esc(server.host)} even if it is running. Volumes stay on the server.`,
+      body: '',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-container-remove">Remove</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-container-remove').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverContainerAction(server.id, container, 'rm');
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Removed ${container}`, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'docker-remove': async ({ server, trigger }) => {
+    const kind = trigger.dataset.kind;
+    const ref = trigger.dataset.ref;
+    // A volume can hold a database, so nothing is deleted on a single click.
+    const dialog = modal({
+      title: `Remove ${kind} ${ref}?`,
+      description: `Runs <code>docker ${kind === 'image' ? 'rmi' : 'rm'}</code> on ${esc(server.host)}. ${
+        kind === 'volume' ? 'Anything stored in this volume is lost for good.' : 'Docker refuses while something still uses it.'
+      }`,
+      body: '',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-docker-remove">Remove</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-docker-remove').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverDockerRemove({ id: server.id, kind, ref });
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Removed ${ref}.`, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'docker-prune': async ({ server, trigger }) => {
+    const target = trigger.dataset.target;
+    const labels = {
+      containers: 'remove every stopped container',
+      images: 'remove the unused images',
+      'images-all': 'remove every image no container uses',
+      volumes: 'remove the unused volumes',
+      networks: 'remove the unused networks',
+      builder: 'clear the build cache',
+    };
+    const dialog = modal({
+      title: 'Clean up docker?',
+      description: `This will ${esc(labels[target] || target)} on ${esc(server.host)}. Data in use is never touched.`,
+      body: '',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-prune">Clean up</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-prune').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverDockerPrune({ id: server.id, target });
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(result.reclaimed ? `Reclaimed ${result.reclaimed}.` : 'Cleaned up — nothing to reclaim.', 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'backup-create': async ({ server, trigger }) => {
+    const kind = trigger.dataset.kind;
+    let payload = { id: server.id };
+    if (kind === 'database') {
+      payload = { ...payload, kind: 'database', container: trigger.dataset.container, database: trigger.dataset.database, user: trigger.dataset.user };
+    } else {
+      const input = els.main.querySelector('#backup-path');
+      const path = kind === 'folder' ? trigger.dataset.path : input ? input.value.trim() : '';
+      if (!path) return toast('Type the folder to archive first.', 'bad');
+      payload = { ...payload, kind: 'folder', path };
+    }
+
+    // A dump can take minutes, so the button says so instead of looking dead.
+    const label = trigger.textContent;
+    trigger.disabled = true;
+    trigger.innerHTML = '<span class="spinner"></span> Working';
+    const result = await api.serverBackupCreate(payload);
+    if (!result.ok) {
+      trigger.disabled = false;
+      trigger.textContent = label;
+      return toast(result.error, 'bad');
+    }
+    toast(`Wrote ${result.name}`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'backup-restore': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    const isDatabase = trigger.dataset.kind === 'database';
+    const label = trigger.dataset.label || 'restore';
+    const suggested = `${label.replace(/[^a-z0-9_]/gi, '_').toLowerCase()}_restore`;
+    formModal({
+      title: isDatabase ? 'Restore a database dump' : 'Extract a folder archive',
+      description: isDatabase
+        ? 'The dump is restored into a new database, so the original is left exactly as it is.'
+        : 'The archive is extracted into a folder that does not exist yet, or is empty.',
+      fields: isDatabase
+        ? [{ id: 'restore-db', key: 'database', label: 'New database name', value: suggested, hint: 'Lowercase letters, digits and underscores.' }]
+        : [
+            {
+              id: 'restore-target',
+              key: 'target',
+              label: 'Folder to extract into',
+              placeholder: `/home/${server.user}/restores/${label}`,
+              hint: 'Absolute path, no spaces. It must not exist yet, or must be empty.',
+            },
+          ],
+      confirm: 'Restore',
+      onConfirm: async (values) => {
+        const result = isDatabase
+          ? await api.serverBackupRestore({ id: server.id, name, database: values.database })
+          : await api.serverBackupRestore({ id: server.id, name, target: values.target });
+        if (!result.ok) return result;
+        return { ok: true, message: isDatabase ? `Restored into ${result.database}` : `Extracted into ${result.target}` };
+      },
+    });
+    return undefined;
+  },
+  'backup-download': async ({ server, trigger }) => {
+    trigger.disabled = true;
+    const result = await api.serverBackupDownload({ id: server.id, name: trigger.dataset.name });
+    trigger.disabled = false;
+    if (result.canceled) return undefined;
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`Saved to ${result.path}`, 'ok');
+    return undefined;
+  },
+  'backup-delete': async ({ server, trigger }) => {
+    const name = trigger.dataset.name;
+    const dialog = modal({
+      title: 'Delete this backup?',
+      description: `${esc(name)} is removed from ${esc(server.host)}. This cannot be undone.`,
+      body: '',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-backup-delete">Delete</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-backup-delete').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverBackupDelete({ id: server.id, name });
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Deleted ${name}`, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'backup-schedule-set': async ({ server, trigger }) => {
+    const dbSelect = els.main.querySelector('#schedule-database');
+    const option = dbSelect && dbSelect.selectedOptions[0];
+    if (!dbSelect || !option) return toast('Pick the database to dump.', 'warn');
+    const hour = Number((els.main.querySelector('#schedule-hour') || {}).value);
+    const keepDays = Number((els.main.querySelector('#schedule-keep') || {}).value);
+    trigger.disabled = true;
+    const result = await api.serverBackupScheduleSet({
+      id: server.id,
+      database: dbSelect.value,
+      container: option.dataset.container,
+      user: option.dataset.user,
+      hour,
+      keepDays,
+    });
+    trigger.disabled = false;
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`Daily backup of ${dbSelect.value} at ${String(hour).padStart(2, '0')}:15.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'backup-schedule-clear': async ({ server }) => {
+    const dialog = modal({
+      title: 'Remove the scheduled backup?',
+      description: `The timer stops and its files are deleted from ${esc(server.host)}. Backups already written stay in the backup folder.`,
+      body: '',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-schedule-clear">Remove</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-schedule-clear').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverBackupScheduleClear(server.id);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast('Scheduled backup removed.', 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'firewall': async ({ server, trigger }) => {
+    const input = els.main.querySelector('#fw-port');
+    const port = input ? input.value.trim() : '';
+    if (!port) return toast('Type a port first.', 'bad');
+    trigger.disabled = true;
+    const result = await api.serverFirewallRule(server.id, port, trigger.dataset.do);
+    trigger.disabled = false;
+    if (!result.ok) return toast(result.error, 'bad');
+    const done = (result.message || '').split(/\r?\n/).filter(Boolean).pop();
+    toast(done || `ufw ${trigger.dataset.do} ${port}`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'firewall-toggle': async ({ server, trigger }) => {
+    const enable = trigger.dataset.on === '1';
+    const port = Number(server.port) || 22;
+    const dialog = modal({
+      title: enable ? 'Enable the firewall?' : 'Disable the firewall?',
+      description: enable
+        ? `ufw starts filtering at once and on every boot. dooext allows SSH on ${port}/tcp first, so this connection stays open.`
+        : 'ufw stops filtering at once and stays off after a reboot: every port on this server becomes reachable unless something else is blocking it.',
+      body: enable
+        ? '<p class="busy m-0">Add the ports this server really needs (8069 for Odoo, 80/443 for a web front end) on this tab before relying on it.</p>'
+        : '<p class="busy m-0">Its rules are kept, so enabling it again puts them back.</p>',
+      footer: `<button class="btn" data-close>Cancel</button><button class="btn ${enable ? 'primary' : 'danger'}" id="do-firewall-toggle">${enable ? 'Enable ufw' : 'Disable ufw'}</button>`,
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-firewall-toggle').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.innerHTML = '<span class="spinner"></span> Working';
+      const result = await api.serverFirewallToggle(server.id, enable);
+      closeModal();
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(result.message || (enable ? 'The firewall is on.' : 'The firewall is off.'), 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'net-use-address': async ({ trigger }) => {
+    const hostInput = els.main.querySelector('#net-host');
+    if (hostInput && trigger.dataset.address) {
+      hostInput.value = trigger.dataset.address;
+      hostInput.focus();
+    }
+    return undefined;
+  },
+  'net-test': (ctx) => runAction('net-save-address', ctx),
+  'net-save-address': async ({ server, trigger, act }) => {
+    const hostInput = els.main.querySelector('#net-host');
+    const portInput = els.main.querySelector('#net-port');
+    const host = ((hostInput && hostInput.value) || '').trim();
+    const port = Number((portInput && portInput.value) || server.port) || 22;
+    if (!host) return toast('Type the address dooext should dial.', 'bad');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return toast('Ports run from 1 to 65535.', 'bad');
+
+    const payload = { ...server, host, port };
+    trigger.disabled = true;
+    const tested = await api.testServer(payload);
+    trigger.disabled = false;
+    if (!tested.ok) return toast(`No answer at ${host}:${port} — ${tested.error}`, 'bad');
+    if (act === 'net-test') return toast(`Signed in as ${tested.user} at ${host}:${port}.`, 'ok');
+
+    const saved = await api.saveServer(payload);
+    if (!saved.ok) return toast(saved.error, 'bad');
+    state.servers = saved.servers || state.servers;
+    renderServers();
+    toast(`dooext now dials ${host}:${port}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'netplan-check': async ({ server, trigger }) => {
+    const payload = netplanDraft(trigger.dataset.file);
+    if (!payload) return toast('No netplan file is open.', 'bad');
+    trigger.disabled = true;
+    const result = await api.serverNetplanCheck({ id: server.id, ...payload });
+    trigger.disabled = false;
+    return toast(result.ok ? result.message : result.error, result.ok ? 'ok' : 'bad');
+  },
+  'netplan-apply': async ({ server, trigger }) => {
+    const payload = netplanDraft(trigger.dataset.file);
+    if (!payload) return toast('No netplan file is open.', 'bad');
+    const minutes = 3;
+    const dialog = modal({
+      title: `Apply ${payload.file.split('/').pop()}?`,
+      description: `dooext backs the file up, writes this text, runs netplan generate and, if that is accepted, applies it. The change reverts by itself in ${minutes} minutes unless you keep it.`,
+      body: '<p class="busy m-0">If the new configuration drops this SSH session, nothing is lost: the timer puts the previous file back and applies it again.</p>',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-netplan-apply">Apply</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-netplan-apply').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.innerHTML = '<span class="spinner"></span> Applying';
+      const result = await api.serverNetplanApply({ id: server.id, ...payload });
+      closeModal();
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(result.message, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'iface-configure': async ({ server, trigger }) => {
+    return openInterfacePanel(server, trigger.dataset.iface);
+  },
+  'iface-link': async ({ server, trigger }) => {
+    const iface = trigger.dataset.iface;
+    const up = trigger.dataset.up === '1';
+    const result = await api.serverNetworkLink({ id: server.id, iface, up });
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(result.message, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'netplan-keep': async ({ server }) => {
+    const result = await api.serverNetplanKeep(server.id);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(result.message, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'netplan-revert': async ({ server, trigger }) => {
+    const file = trigger.dataset.file;
+    const dialog = modal({
+      title: 'Restore the netplan file dooext saved?',
+      description: 'The copy taken before the last apply is written back and applied immediately, without waiting for any timer.',
+      body: `<p class="busy m-0">${esc(file || 'the netplan file')} goes back to the copy dooext saved before the last apply.</p>`,
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-netplan-revert">Revert</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-netplan-revert').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.innerHTML = '<span class="spinner"></span> Reverting';
+      const result = await api.serverNetplanRevert({ id: server.id, file });
+      closeModal();
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(result.message, 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'upgrade-package': async ({ server, trigger }) => {
+    const name = trigger.dataset.package;
+    const label = trigger.textContent;
+    trigger.disabled = true;
+    trigger.innerHTML = '<span class="spinner"></span> Updating';
+    const result = await api.serverInstallPackage(server.id, name);
+    trigger.disabled = false;
+    trigger.textContent = label;
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`Updated ${name}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'install-package': async ({ server }) => {
+    const input = els.main.querySelector('#pkg-name');
+    const name = input ? input.value.trim() : '';
+    if (!name) return toast('Type a package name first.', 'bad');
+    const result = await api.serverInstallPackage(server.id, name);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`Installed ${result.name}.`, 'ok');
+    await loadServerTab();
+    return undefined;
+  },
+  'update-all': async ({ server }) => {
+    const dialog = modal({
+      title: 'Update all packages?',
+      description: `Runs <code>apt-get update</code> then <code>apt-get upgrade</code> on ${esc(server.host)}. Services may restart while it runs.`,
+      body: '',
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="do-update">Update</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-update').addEventListener('click', async () => {
+      closeModal();
+      toast('Upgrading packages — this can take several minutes.');
+      const result = await api.serverUpdateAll(server.id);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast('Packages are up to date.', 'ok');
+      await loadServerTab();
+      return undefined;
+    });
+    return undefined;
+  },
+  'quick': async ({ trigger }) => {
+    state.console.command = trigger.dataset.cmd;
+    const input = els.main.querySelector('#console-command');
+    if (input) input.value = state.console.command;
+    return runConsoleCommand();
+  },
+  'run': async () => {
+    return runConsoleCommand();
+  },
+};
+
+registerActions(SERVER_ACTIONS);
+
 async function onServerAction(act, trigger) {
   const server = selectedServer();
   if (!server) return;
@@ -4725,949 +5651,9 @@ async function onServerAction(act, trigger) {
   // job strip groups by tab from this mark.
   state.jobTab = state.serverTab;
 
-  // Registered actions first — see src/renderer/actions/ — then the switch for
-  // the domains that have not been moved yet.
-  if (hasAction(act)) return runAction(act, { server, trigger, app: serverApp });
-
-  switch (act) {
-    case 'system-hostname': {
-      const input = els.main.querySelector('#system-hostname');
-      const value = ((input && input.value) || '').trim();
-      if (!value) return toast('Type a hostname first.', 'bad');
-      const result = await api.serverSetHostname(server.id, value);
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`The hostname is now ${result.hostname}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'system-timezone': {
-      const select = els.main.querySelector('#system-timezone');
-      const zone = ((select && select.value) || '').trim();
-      if (!zone) return toast('Pick a time zone first.', 'bad');
-      const result = await api.serverSetTimezone(server.id, zone);
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`The time zone is now ${result.timezone}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'power': {
-      const action = trigger.dataset.do;
-      const stopping = action === 'shutdown';
-      const dialog = modal({
-        title: stopping ? `Shut down ${server.label}?` : `Reboot ${server.label}?`,
-        description: stopping
-          ? 'Every container and service on this server stops, and it stays off until somebody starts it again.'
-          : 'Every container and service on this server restarts. The connection drops immediately and dooext cannot tell when the machine is back.',
-        footer: `<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-power">${stopping ? 'Shut down' : 'Reboot'}</button>`,
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-power').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverPower(server.id, action);
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(stopping ? `${server.label} is shutting down.` : `${server.label} is rebooting.`, 'ok');
-        state.serverData = {};
-        return undefined;
-      });
-      return undefined;
-    }
-
-    /* ---------------- two-panel server files ---------------- */
-
-    case 'terminal-reset':
-      closeTerminal();
-      renderMain();
-      return undefined;
-
-    case 'files-refresh':
-      await loadServerFiles(server);
-      return undefined;
-
-    case 'files-refresh-pane':
-    case 'files-up':
-    case 'files-enter': {
-      const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-      const pane = state.serverFiles[side];
-      if (act === 'files-refresh-pane') return openServerPane(server, side, pane.path);
-      if (act === 'files-up') return openServerPane(server, side, pane.parent || pane.path);
-      return openServerPane(server, side, absolutePath(pane.path, trigger.dataset.name));
-    }
-
-    case 'files-select': {
-      const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-      const pane = state.serverFiles[side];
-      const name = trigger.dataset.name;
-      pane.selected = pane.selected.includes(name)
-        ? pane.selected.filter((item) => item !== name)
-        : [...pane.selected, name];
-      renderMain();
-      return undefined;
-    }
-
-    case 'files-mkdir': {
-      const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-      const pane = state.serverFiles[side];
-      return formModal({
-        title: `New folder in ${pane.path}`,
-        description: 'mkdir in that folder on the server.',
-        fields: [{ id: 'name', label: 'Folder name', placeholder: 'backup' }],
-        confirm: 'Create',
-        onConfirm: async (values) => {
-          const result = await api.serverFilesMkdir(server.id, pane.path, values.name);
-          return { ...result, message: `Created ${values.name}.` };
-        },
-      });
-    }
-
-    case 'files-rename': {
-      const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-      const pane = state.serverFiles[side];
-      const name = pane.selected[0];
-      if (!name) return toast('Tick exactly one entry to rename it.', 'warn');
-      return formModal({
-        title: `Rename ${name}`,
-        description: 'mv inside that folder on the server.',
-        fields: [{ id: 'name', label: 'New name', value: name }],
-        confirm: 'Rename',
-        onConfirm: async (values) => {
-          const result = await api.serverFilesRename(server.id, absolutePath(pane.path, name), values.name);
-          return { ...result, message: `Renamed ${name} to ${values.name}.` };
-        },
-      });
-    }
-
-    case 'files-delete': {
-      const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-      const pane = state.serverFiles[side];
-      const names = pane.selected.slice();
-      if (!names.length) return toast('Tick what to delete first.', 'warn');
-      const dialog = modal({
-        title: `Delete ${names.length} entr${names.length === 1 ? 'y' : 'ies'}?`,
-        description: `rm -rf inside ${pane.path} on the server. This cannot be undone.`,
-        body: `<ul class="busy ml-18">${names.map((name) => `<li class="mono">${esc(name)}</li>`).join('')}</ul>`,
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-files-delete">Delete</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-files-delete').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverFilesDelete(
-          server.id,
-          names.map((name) => absolutePath(pane.path, name)),
-        );
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Deleted ${names.length} entr${names.length === 1 ? 'y' : 'ies'}.`, 'ok');
-        await loadServerFiles(server);
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'files-copy':
-    case 'files-move': {
-      const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-      const pane = state.serverFiles[side];
-      const target = state.serverFiles[side === 'left' ? 'right' : 'left'];
-      const names = pane.selected.slice();
-      if (!names.length) return toast('Tick what to copy or move first.', 'warn');
-      if (!target.path) return toast('The other pane has no folder open yet.', 'bad');
-
-      const paths = names.map((name) => absolutePath(pane.path, name));
-      const result =
-        act === 'files-copy'
-          ? await api.serverFilesCopy(server.id, paths, target.path)
-          : await api.serverFilesMove(server.id, paths, target.path);
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(
-        `${act === 'files-copy' ? 'Copied' : 'Moved'} ${names.length} entr${names.length === 1 ? 'y' : 'ies'} to ${target.path}.`,
-        'ok',
-      );
-      await loadServerFiles(server);
-      return undefined;
-    }
-
-    case 'storage-scan': {
-      const input = els.main.querySelector('#storage-path');
-      const path = ((input && input.value) || state.storagePath || '').trim();
-      if (!path) return toast('Type an absolute folder path first.', 'bad');
-      state.storagePath = path;
-      state.storageUsage = { loading: true, path };
-      renderMain();
-      const result = await api.serverStorageUsage(server.id, path);
-      state.storageUsage = result.ok ? result : { error: result.error || 'That folder could not be read.', path };
-      renderMain();
-      if (!result.ok) toast(result.error, 'bad');
-      return undefined;
-    }
-
-    case 'process-sort': {
-      state.processSort = trigger.dataset.sort === 'mem' ? 'mem' : 'cpu';
-      const data = state.serverData.processes;
-      if (data) {
-        const rows = els.main.querySelector('#process-rows');
-        if (rows) rows.innerHTML = processRows(data.processes, state.processFilter, state.processSort);
-      }
-      renderMain();
-      return undefined;
-    }
-
-    case 'process-signal': {
-      const pid = Number(trigger.dataset.pid);
-      const signal = trigger.dataset.signal;
-      const send = async () => {
-        const result = await api.serverSignalProcess(server.id, pid, signal);
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Sent SIG${signal} to ${pid}.`, 'ok');
-        await loadServerTab();
-        return undefined;
-      };
-      // SIGTERM lets the process shut down cleanly, so it needs no interrogation.
-      if (signal !== 'KILL') return send();
-      const dialog = modal({
-        title: `Kill process ${pid}?`,
-        description:
-          'SIGKILL cannot be caught or ignored: the process dies immediately and saves nothing it has open. Data loss is possible.',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-kill">Send SIGKILL</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-kill').addEventListener('click', () => {
-        closeModal();
-        send();
-      });
-      return undefined;
-    }
-
-    case 'user-create': {
-      const data = state.serverData.users || {};
-      const shells = (data.shells || ['/bin/bash']).map((path) => ({ value: path, label: path }));
-      return formModal({
-        title: 'Create a Linux account',
-        description: 'Runs useradd on the server. The password travels as chpasswd data, never on a command line.',
-        fields: [
-          { id: 'name', label: 'Username', placeholder: 'deploy', hint: 'Lowercase letters, digits, - and _' },
-          { id: 'gecos', label: 'Full name', placeholder: 'Deploy user' },
-          { id: 'shell', label: 'Login shell', type: 'select', options: shells, value: shells[0] && shells[0].value },
-          { id: 'home', label: 'Home directory', placeholder: '/home/deploy' },
-          { id: 'password', label: 'Password (optional)', type: 'password' },
-          { id: 'expiryDays', label: 'Password expiry in days (optional)', placeholder: '90' },
-        ],
-        confirm: 'Create',
-        onConfirm: async (values) => {
-          const result = await api.serverCreateUser(server.id, values);
-          return { ...result, message: `Created ${values.name}.` };
-        },
-      });
-    }
-
-    case 'user-details':
-      return openUserPanel(server, trigger.dataset.name);
-
-    case 'user-edit': {
-      const user = accountByName(trigger.dataset.name);
-      if (!user) return toast('That account is gone — refresh.', 'bad');
-      const data = state.serverData.users || {};
-      const shells = (data.shells || [user.shell]).map((path) => ({ value: path, label: path }));
-      return formModal({
-        title: `Edit ${user.name}`,
-        description: 'Changes the full name, home directory or login shell with usermod. The username itself is not renamed.',
-        fields: [
-          { id: 'gecos', label: 'Full name', value: user.gecos || '' },
-          { id: 'home', label: 'Home directory', value: user.home || '' },
-          { id: 'shell', label: 'Login shell', type: 'select', options: shells, value: user.shell },
-        ],
-        onConfirm: async (values) => {
-          const result = await api.serverUpdateUser(server.id, { name: user.name, ...values });
-          return { ...result, message: `Updated ${user.name}.` };
-        },
-      });
-    }
-
-    case 'user-lock': {
-      const name = trigger.dataset.name;
-      const lock = trigger.dataset.locked !== '1';
-      trigger.disabled = true;
-      const result = await api.serverLockUser(server.id, name, lock);
-      trigger.disabled = false;
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`${lock ? 'Locked' : 'Unlocked'} ${name}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'user-password': {
-      const name = trigger.dataset.name;
-      return formModal({
-        title: `Password for ${name}`,
-        description: 'Sent to chpasswd as base64 over stdin, so it never appears in a command line or in this app\u2019s output.',
-        fields: [
-          { id: 'password', label: 'New password', type: 'password' },
-          { id: 'expiryDays', label: 'Password expiry in days (optional)', placeholder: '90' },
-        ],
-        confirm: 'Set password',
-        onConfirm: async (values) => {
-          const result = await api.serverUserPassword(server.id, name, values.password);
-          if (!result.ok) return result;
-          if (values.expiryDays) await api.serverUserExpiry(server.id, name, values.expiryDays);
-          return { ...result, message: `Password changed for ${name}.` };
-        },
-      });
-    }
-
-    case 'user-expiry': {
-      const name = trigger.dataset.name;
-      return formModal({
-        title: `Password expiry for ${name}`,
-        description: 'chage -M: how many days a password may be used before it must be changed.',
-        fields: [{ id: 'days', label: 'Days', placeholder: '90' }],
-        confirm: 'Apply',
-        onConfirm: async (values) => {
-          const result = await api.serverUserExpiry(server.id, name, values.days);
-          return { ...result, message: `${name} must change the password every ${values.days} days.` };
-        },
-      });
-    }
-
-    case 'user-keys':
-      return openKeysModal(server, trigger.dataset.name);
-
-    case 'user-delete': {
-      const name = trigger.dataset.name;
-      const dialog = modal({
-        title: `Delete ${name}?`,
-        description: 'Runs userdel on the server. The account this app is connected as, root, and system accounts cannot be deleted.',
-        body: '<label class="checkbox"><input type="checkbox" id="delete-home" /> Also delete the home directory and mail spool (-r)</label>',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-delete-user">Delete</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-delete-user').addEventListener('click', async () => {
-        const checkbox = dialog.querySelector('#delete-home');
-        closeModal();
-        const result = await api.serverDeleteUser(server.id, { name, removeHome: !!(checkbox && checkbox.checked) });
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Deleted ${name}.`, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'group-create':
-      return formModal({
-        title: 'Create a group',
-        description: 'Runs groupadd on the server.',
-        fields: [{ id: 'name', label: 'Group name', placeholder: 'deploy' }],
-        confirm: 'Create',
-        onConfirm: async (values) => {
-          const result = await api.serverCreateGroup(server.id, values.name);
-          return { ...result, message: `Created group ${values.name}.` };
-        },
-      });
-
-    case 'group-rename': {
-      const name = trigger.dataset.group;
-      return formModal({
-        title: `Rename ${name}`,
-        description: 'groupmod -n. sudo, admin and root cannot be renamed.',
-        fields: [{ id: 'newName', label: 'New group name', value: name }],
-        confirm: 'Rename',
-        onConfirm: async (values) => {
-          const result = await api.serverRenameGroup(server.id, name, values.newName);
-          return { ...result, message: `${name} is now ${values.newName}.` };
-        },
-      });
-    }
-
-    case 'group-delete': {
-      const name = trigger.dataset.group;
-      const dialog = modal({
-        title: `Delete group ${name}?`,
-        description: 'groupdel refuses while the group is somebody\u2019s primary group, and the app refuses when it still has members.',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-delete-group">Delete group</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-delete-group').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverDeleteGroup(server.id, name);
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Deleted group ${name}.`, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'group-members':
-      return openGroupModal(server, trigger.dataset.group);
-
-    case 'sudo-grant': {
-      const data = state.serverData.users || {};
-      const sudoMembers = (data.sudo && data.sudo.members) || [];
-      const candidates = (data.users || [])
-        // nobody (uid 65534) and service accounts with nologin shells are not
-        // people, and adding them to sudo would only be a way to lose the box.
-        .filter(
-          (user) =>
-            !sudoMembers.includes(user.name) &&
-            !user.system &&
-            user.uid < 60000 &&
-            !/(nologin|false|sync|shutdown|halt)$/.test(user.shell || ''),
-        )
-        .map((user) => ({ value: user.name, label: user.name }));
-      if (!candidates.length) return toast('Every regular account already has sudo.', 'warn');
-      return formModal({
-        title: 'Grant sudo access',
-        description: 'Adds the account to the sudo group on the server.',
-        fields: [{ id: 'name', label: 'Account', type: 'select', options: candidates, value: candidates[0].value }],
-        confirm: 'Grant sudo',
-        onConfirm: async (values) => {
-          const result = await api.serverGrantSudo(server.id, values.name);
-          return { ...result, message: `${values.name} has sudo access.` };
-        },
-      });
-    }
-
-    case 'sudo-revoke': {
-      const name = trigger.dataset.name;
-      const dialog = modal({
-        title: `Remove sudo from ${name}?`,
-        description: 'Leaves the sudo group and removes /etc/sudoers.d/<name> if it exists. The last sudo account cannot be removed.',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-revoke">Revoke sudo</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-revoke').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverRevokeSudo(server.id, name);
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`${name} no longer has sudo.`, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'sudo-validate': {
-      const result = await api.serverValidateSudoers(server.id);
-      if (!result.ok) return toast(`sudoers: ${result.error}`, 'bad');
-      toast('sudoers is valid.', 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'share-open': {
-      const opened = await api.openExternal(trigger.dataset.url);
-      if (!opened.ok) return toast(opened.error || 'That link could not be opened.', 'bad');
-      return undefined;
-    }
-
-    case 'share-panel':
-      try {
-        return await openSharePanel(server, trigger.dataset.container);
-      } catch (error) {
-        return toast(`The share panel failed: ${String((error && error.message) || error)}`, 'bad');
-      }
-
-    case 'install-docker': {
-      toast('Installing Docker Engine on the server — this takes a minute.');
-      const result = await api.serverDockerInstall(server.id);
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`Docker ${result.version} is running on ${server.host}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'service': {
-      const unit = trigger.dataset.unit;
-      const action = trigger.dataset.do;
-      trigger.disabled = true;
-      const result = await api.serverServiceAction(server.id, unit, action);
-      trigger.disabled = false;
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`${action} ${unit}`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'journal-follow': {
-      state.journal.follow = !state.journal.follow;
-      if (state.journal.follow) state.journal.paused = false;
-      renderMain();
-      if (state.journal.follow) {
-        await refreshJournal();
-        startJournalFollow();
-      } else {
-        stopJournalFollow();
-      }
-      return undefined;
-    }
-
-    case 'journal-pause': {
-      state.journal.paused = !state.journal.paused;
-      renderMain();
-      if (state.journal.paused) stopJournalFollow();
-      else {
-        await refreshJournal();
-        startJournalFollow();
-      }
-      return undefined;
-    }
-
-    case 'service-state': {
-      state.serviceState = trigger.dataset.state || 'all';
-      const units = (state.serverData.services || {}).units || [];
-      els.main.querySelectorAll('[data-sact="service-state"]').forEach((node) => {
-        node.classList.toggle('primary', node.dataset.state === state.serviceState);
-      });
-      const rows = els.main.querySelector('#service-rows');
-      if (rows) rows.innerHTML = serviceRows(units, state.serviceFilter, state.serviceState);
-      return undefined;
-    }
-
-    case 'service-logs': {
-      const unit = trigger.dataset.unit;
-      const result = await api.serverServiceLogs(server.id, unit, 200);
-      const dialog = modal({
-        title: `Logs — ${unit}`,
-        description: `Last 200 lines from journalctl on ${esc(server.host)}.`,
-        body: `<div class="logs"><pre>${esc(result.text || result.error || '(no output)')}</pre></div>`,
-        footer: '<button class="btn primary" data-close>Close</button>',
-        wide: true,
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      return undefined;
-    }
-
-    case 'container': {
-      const container = trigger.dataset.container;
-      const action = trigger.dataset.do;
-      trigger.disabled = true;
-      const result = await api.serverContainerAction(server.id, container, action);
-      trigger.disabled = false;
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`${action} ${container}`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'container-detail':
-      await openContainerDetail(server, trigger.dataset.container);
-      return undefined;
-
-    case 'container-remove': {
-      const container = trigger.dataset.container;
-      const dialog = modal({
-        title: `Remove ${container}?`,
-        description: `Removes the container on ${esc(server.host)} even if it is running. Volumes stay on the server.`,
-        body: '',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-container-remove">Remove</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-container-remove').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverContainerAction(server.id, container, 'rm');
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Removed ${container}`, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'docker-remove': {
-      const kind = trigger.dataset.kind;
-      const ref = trigger.dataset.ref;
-      // A volume can hold a database, so nothing is deleted on a single click.
-      const dialog = modal({
-        title: `Remove ${kind} ${ref}?`,
-        description: `Runs <code>docker ${kind === 'image' ? 'rmi' : 'rm'}</code> on ${esc(server.host)}. ${
-          kind === 'volume' ? 'Anything stored in this volume is lost for good.' : 'Docker refuses while something still uses it.'
-        }`,
-        body: '',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-docker-remove">Remove</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-docker-remove').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverDockerRemove({ id: server.id, kind, ref });
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Removed ${ref}.`, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'docker-prune': {
-      const target = trigger.dataset.target;
-      const labels = {
-        containers: 'remove every stopped container',
-        images: 'remove the unused images',
-        'images-all': 'remove every image no container uses',
-        volumes: 'remove the unused volumes',
-        networks: 'remove the unused networks',
-        builder: 'clear the build cache',
-      };
-      const dialog = modal({
-        title: 'Clean up docker?',
-        description: `This will ${esc(labels[target] || target)} on ${esc(server.host)}. Data in use is never touched.`,
-        body: '',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-prune">Clean up</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-prune').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverDockerPrune({ id: server.id, target });
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(result.reclaimed ? `Reclaimed ${result.reclaimed}.` : 'Cleaned up — nothing to reclaim.', 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'backup-create': {
-      const kind = trigger.dataset.kind;
-      let payload = { id: server.id };
-      if (kind === 'database') {
-        payload = { ...payload, kind: 'database', container: trigger.dataset.container, database: trigger.dataset.database, user: trigger.dataset.user };
-      } else {
-        const input = els.main.querySelector('#backup-path');
-        const path = kind === 'folder' ? trigger.dataset.path : input ? input.value.trim() : '';
-        if (!path) return toast('Type the folder to archive first.', 'bad');
-        payload = { ...payload, kind: 'folder', path };
-      }
-
-      // A dump can take minutes, so the button says so instead of looking dead.
-      const label = trigger.textContent;
-      trigger.disabled = true;
-      trigger.innerHTML = '<span class="spinner"></span> Working';
-      const result = await api.serverBackupCreate(payload);
-      if (!result.ok) {
-        trigger.disabled = false;
-        trigger.textContent = label;
-        return toast(result.error, 'bad');
-      }
-      toast(`Wrote ${result.name}`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'backup-restore': {
-      const name = trigger.dataset.name;
-      const isDatabase = trigger.dataset.kind === 'database';
-      const label = trigger.dataset.label || 'restore';
-      const suggested = `${label.replace(/[^a-z0-9_]/gi, '_').toLowerCase()}_restore`;
-      formModal({
-        title: isDatabase ? 'Restore a database dump' : 'Extract a folder archive',
-        description: isDatabase
-          ? 'The dump is restored into a new database, so the original is left exactly as it is.'
-          : 'The archive is extracted into a folder that does not exist yet, or is empty.',
-        fields: isDatabase
-          ? [{ id: 'restore-db', key: 'database', label: 'New database name', value: suggested, hint: 'Lowercase letters, digits and underscores.' }]
-          : [
-              {
-                id: 'restore-target',
-                key: 'target',
-                label: 'Folder to extract into',
-                placeholder: `/home/${server.user}/restores/${label}`,
-                hint: 'Absolute path, no spaces. It must not exist yet, or must be empty.',
-              },
-            ],
-        confirm: 'Restore',
-        onConfirm: async (values) => {
-          const result = isDatabase
-            ? await api.serverBackupRestore({ id: server.id, name, database: values.database })
-            : await api.serverBackupRestore({ id: server.id, name, target: values.target });
-          if (!result.ok) return result;
-          return { ok: true, message: isDatabase ? `Restored into ${result.database}` : `Extracted into ${result.target}` };
-        },
-      });
-      return undefined;
-    }
-
-    case 'backup-download': {
-      trigger.disabled = true;
-      const result = await api.serverBackupDownload({ id: server.id, name: trigger.dataset.name });
-      trigger.disabled = false;
-      if (result.canceled) return undefined;
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`Saved to ${result.path}`, 'ok');
-      return undefined;
-    }
-
-    case 'backup-delete': {
-      const name = trigger.dataset.name;
-      const dialog = modal({
-        title: 'Delete this backup?',
-        description: `${esc(name)} is removed from ${esc(server.host)}. This cannot be undone.`,
-        body: '',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-backup-delete">Delete</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-backup-delete').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverBackupDelete({ id: server.id, name });
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(`Deleted ${name}`, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'backup-schedule-set': {
-      const dbSelect = els.main.querySelector('#schedule-database');
-      const option = dbSelect && dbSelect.selectedOptions[0];
-      if (!dbSelect || !option) return toast('Pick the database to dump.', 'warn');
-      const hour = Number((els.main.querySelector('#schedule-hour') || {}).value);
-      const keepDays = Number((els.main.querySelector('#schedule-keep') || {}).value);
-      trigger.disabled = true;
-      const result = await api.serverBackupScheduleSet({
-        id: server.id,
-        database: dbSelect.value,
-        container: option.dataset.container,
-        user: option.dataset.user,
-        hour,
-        keepDays,
-      });
-      trigger.disabled = false;
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`Daily backup of ${dbSelect.value} at ${String(hour).padStart(2, '0')}:15.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'backup-schedule-clear': {
-      const dialog = modal({
-        title: 'Remove the scheduled backup?',
-        description: `The timer stops and its files are deleted from ${esc(server.host)}. Backups already written stay in the backup folder.`,
-        body: '',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-schedule-clear">Remove</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-schedule-clear').addEventListener('click', async () => {
-        closeModal();
-        const result = await api.serverBackupScheduleClear(server.id);
-        if (!result.ok) return toast(result.error, 'bad');
-        toast('Scheduled backup removed.', 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'firewall': {
-      const input = els.main.querySelector('#fw-port');
-      const port = input ? input.value.trim() : '';
-      if (!port) return toast('Type a port first.', 'bad');
-      trigger.disabled = true;
-      const result = await api.serverFirewallRule(server.id, port, trigger.dataset.do);
-      trigger.disabled = false;
-      if (!result.ok) return toast(result.error, 'bad');
-      const done = (result.message || '').split(/\r?\n/).filter(Boolean).pop();
-      toast(done || `ufw ${trigger.dataset.do} ${port}`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'firewall-toggle': {
-      const enable = trigger.dataset.on === '1';
-      const port = Number(server.port) || 22;
-      const dialog = modal({
-        title: enable ? 'Enable the firewall?' : 'Disable the firewall?',
-        description: enable
-          ? `ufw starts filtering at once and on every boot. dooext allows SSH on ${port}/tcp first, so this connection stays open.`
-          : 'ufw stops filtering at once and stays off after a reboot: every port on this server becomes reachable unless something else is blocking it.',
-        body: enable
-          ? '<p class="busy m-0">Add the ports this server really needs (8069 for Odoo, 80/443 for a web front end) on this tab before relying on it.</p>'
-          : '<p class="busy m-0">Its rules are kept, so enabling it again puts them back.</p>',
-        footer: `<button class="btn" data-close>Cancel</button><button class="btn ${enable ? 'primary' : 'danger'}" id="do-firewall-toggle">${enable ? 'Enable ufw' : 'Disable ufw'}</button>`,
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-firewall-toggle').addEventListener('click', async (event) => {
-        const button = event.currentTarget;
-        button.disabled = true;
-        button.innerHTML = '<span class="spinner"></span> Working';
-        const result = await api.serverFirewallToggle(server.id, enable);
-        closeModal();
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(result.message || (enable ? 'The firewall is on.' : 'The firewall is off.'), 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'net-use-address': {
-      const hostInput = els.main.querySelector('#net-host');
-      if (hostInput && trigger.dataset.address) {
-        hostInput.value = trigger.dataset.address;
-        hostInput.focus();
-      }
-      return undefined;
-    }
-
-    case 'net-test':
-    case 'net-save-address': {
-      const hostInput = els.main.querySelector('#net-host');
-      const portInput = els.main.querySelector('#net-port');
-      const host = ((hostInput && hostInput.value) || '').trim();
-      const port = Number((portInput && portInput.value) || server.port) || 22;
-      if (!host) return toast('Type the address dooext should dial.', 'bad');
-      if (!Number.isInteger(port) || port < 1 || port > 65535) return toast('Ports run from 1 to 65535.', 'bad');
-
-      const payload = { ...server, host, port };
-      trigger.disabled = true;
-      const tested = await api.testServer(payload);
-      trigger.disabled = false;
-      if (!tested.ok) return toast(`No answer at ${host}:${port} — ${tested.error}`, 'bad');
-      if (act === 'net-test') return toast(`Signed in as ${tested.user} at ${host}:${port}.`, 'ok');
-
-      const saved = await api.saveServer(payload);
-      if (!saved.ok) return toast(saved.error, 'bad');
-      state.servers = saved.servers || state.servers;
-      renderServers();
-      toast(`dooext now dials ${host}:${port}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'netplan-check': {
-      const payload = netplanDraft(trigger.dataset.file);
-      if (!payload) return toast('No netplan file is open.', 'bad');
-      trigger.disabled = true;
-      const result = await api.serverNetplanCheck({ id: server.id, ...payload });
-      trigger.disabled = false;
-      return toast(result.ok ? result.message : result.error, result.ok ? 'ok' : 'bad');
-    }
-
-    case 'netplan-apply': {
-      const payload = netplanDraft(trigger.dataset.file);
-      if (!payload) return toast('No netplan file is open.', 'bad');
-      const minutes = 3;
-      const dialog = modal({
-        title: `Apply ${payload.file.split('/').pop()}?`,
-        description: `dooext backs the file up, writes this text, runs netplan generate and, if that is accepted, applies it. The change reverts by itself in ${minutes} minutes unless you keep it.`,
-        body: '<p class="busy m-0">If the new configuration drops this SSH session, nothing is lost: the timer puts the previous file back and applies it again.</p>',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-netplan-apply">Apply</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-netplan-apply').addEventListener('click', async (event) => {
-        const button = event.currentTarget;
-        button.disabled = true;
-        button.innerHTML = '<span class="spinner"></span> Applying';
-        const result = await api.serverNetplanApply({ id: server.id, ...payload });
-        closeModal();
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(result.message, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'iface-configure':
-      return openInterfacePanel(server, trigger.dataset.iface);
-
-    case 'iface-link': {
-      const iface = trigger.dataset.iface;
-      const up = trigger.dataset.up === '1';
-      const result = await api.serverNetworkLink({ id: server.id, iface, up });
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(result.message, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'netplan-keep': {
-      const result = await api.serverNetplanKeep(server.id);
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(result.message, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'netplan-revert': {
-      const file = trigger.dataset.file;
-      const dialog = modal({
-        title: 'Restore the netplan file dooext saved?',
-        description: 'The copy taken before the last apply is written back and applied immediately, without waiting for any timer.',
-        body: `<p class="busy m-0">${esc(file || 'the netplan file')} goes back to the copy dooext saved before the last apply.</p>`,
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-netplan-revert">Revert</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-netplan-revert').addEventListener('click', async (event) => {
-        const button = event.currentTarget;
-        button.disabled = true;
-        button.innerHTML = '<span class="spinner"></span> Reverting';
-        const result = await api.serverNetplanRevert({ id: server.id, file });
-        closeModal();
-        if (!result.ok) return toast(result.error, 'bad');
-        toast(result.message, 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'upgrade-package': {
-      const name = trigger.dataset.package;
-      const label = trigger.textContent;
-      trigger.disabled = true;
-      trigger.innerHTML = '<span class="spinner"></span> Updating';
-      const result = await api.serverInstallPackage(server.id, name);
-      trigger.disabled = false;
-      trigger.textContent = label;
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`Updated ${name}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'install-package': {
-      const input = els.main.querySelector('#pkg-name');
-      const name = input ? input.value.trim() : '';
-      if (!name) return toast('Type a package name first.', 'bad');
-      const result = await api.serverInstallPackage(server.id, name);
-      if (!result.ok) return toast(result.error, 'bad');
-      toast(`Installed ${result.name}.`, 'ok');
-      await loadServerTab();
-      return undefined;
-    }
-
-    case 'update-all': {
-      const dialog = modal({
-        title: 'Update all packages?',
-        description: `Runs <code>apt-get update</code> then <code>apt-get upgrade</code> on ${esc(server.host)}. Services may restart while it runs.`,
-        body: '',
-        footer: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="do-update">Update</button>',
-      });
-      dialog.querySelector('[data-close]').addEventListener('click', closeModal);
-      dialog.querySelector('#do-update').addEventListener('click', async () => {
-        closeModal();
-        toast('Upgrading packages — this can take several minutes.');
-        const result = await api.serverUpdateAll(server.id);
-        if (!result.ok) return toast(result.error, 'bad');
-        toast('Packages are up to date.', 'ok');
-        await loadServerTab();
-        return undefined;
-      });
-      return undefined;
-    }
-
-    case 'quick': {
-      state.console.command = trigger.dataset.cmd;
-      const input = els.main.querySelector('#console-command');
-      if (input) input.value = state.console.command;
-      return runConsoleCommand();
-    }
-
-    case 'run':
-      return runConsoleCommand();
-
-    default:
-      return undefined;
-  }
+  // One registry for every server action — see src/renderer/actions.js. An
+  // unknown name is a no-op, which is what the old switch did as well.
+  return runAction(act, { server, trigger, app: serverApp });
 }
 
 /* ---------------- remote file manager ---------------- */
@@ -5925,6 +5911,15 @@ async function boot() {
   // The two sidebar columns are list boxes to the keyboard: one tab stop each.
   wireRovingNav(els.list);
   wireRovingNav(els.serverList);
+
+  // The nav column outlives every repaint, so its section rows are handled by
+  // one listener here instead of one per row.
+  els.serverList.addEventListener('click', (event) => {
+    const section = event.target.closest('[data-stab]');
+    if (section) selectServerTab(section.dataset.stab);
+  });
+  // Column edges on any data grid: drag or arrow keys, widths remembered.
+  initGridResizing(els.main, { onReset: () => renderMain() });
 
   els.newProject.addEventListener('click', newProjectModal);
   els.settings.addEventListener('click', () => openSettings());
