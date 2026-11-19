@@ -15,6 +15,10 @@
     "verify-remote": "electron tools/verify-remote.js",
     "check-package": "node tools/check-package.js",
     "test": "node --test \"test/**/*.test.js\"",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test:share": "node test/share-open.js",
     "icon": "node tools/make-icon.js",
     "pack": "npm run icon && electron-builder --win dir",
@@ -33,8 +37,18 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "publish": {
+      "provider": "github",
+      "owner": "dooext",
+      "repo": "dooext"
+    },
     "win": {
       "icon": "build/icon.ico",
+      "signingHashAlgorithms": [
+        "sha256"
+      ],
+      "verifyUpdateCodeSignature": true,
+      "forceCodeSigning": false,
       "target": [
         {
           "target": "nsis",

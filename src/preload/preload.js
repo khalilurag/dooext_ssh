@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld('dooext', {
   copy: (text) => ipcRenderer.invoke('clipboard:write', text),
   localAddresses: () => ipcRenderer.invoke('net:localAddresses'),
 
+  onUpdate: (handler) => ipcRenderer.on('app:update', (_event, payload) => handler(payload)),
   onMenu: (handler) => ipcRenderer.on('menu:focus', (_event, payload) => handler(payload)),
   onProgress: (handler) => ipcRenderer.on('projects:progress', (_event, payload) => handler(payload)),
 });

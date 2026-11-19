@@ -1,213 +1,168 @@
 # dooext — UI/UX & Architecture Audit
 
-Baseline report for the interface redesign. Written against `package.json` 0.2.3,
-`src/main/main.js`, `src/renderer/index.html`, `src/renderer/app.js` (5,755 lines),
-`src/renderer/styles.css` (1,888 lines) and `src/preload/preload.js` (141 lines).
+This document started as a baseline report written against `package.json` 0.2.3 with a
+5,755-line `app.js` and a 1,888-line `styles.css`. It now describes the tree **after** the
+production-grade pass (Phases 0–5). The original findings are kept at the bottom so the
+changes can be read against what they fixed.
 
 ---
 
-## 1. Tech stack & dependencies
+## 1. Current state
 
-| Layer | What is actually used |
+| Layer | What is used now |
 |---|---|
-| Framework | **None** — no React/Vue/Svelte, no bundler, no transpiler |
-| UI kit / CSS framework | **None** — one hand-written `src/renderer/styles.css` |
-| Icons | **None** — zero inline `<svg>`; glyphs only (`⟳`, `‹`, `›`, `+`, `…`) plus a pure-CSS brand mark (`.sidebar .brand-mark`, gradient + `::after`) |
-| Runtime deps | `ssh2 ^1.17`, `@xterm/xterm ^6`, `@xterm/addon-fit ^0.11` — xterm is imported as raw ES modules straight from `node_modules` (`app.js:1-9`), kept inside asar by `build.files` |
-| Build | `electron ^45`, `electron-builder ^26` → NSIS x64, `com.dooext.app` |
+| Framework | **None** — vanilla ES modules, no bundler, no transpiler |
+| Renderer modules | `app.js` (orchestration) + `lib/{dom,format,theme}.js`, `components/{toast,icons,palette}.js`, `panels/drawer.js`, `views/console.js`, `actions.js` + `actions/{navigation,grid}.js` |
+| Styling | `tokens.css` (design tokens) → `utilities.css` (migrated layout helpers) → `styles.css` (components). No raw hex outside `tokens.css`; inline styles were replaced with utilities |
+| Icons | Inline SVG set in `components/icons.js`; no glyphs, no icon dependency |
+| Themes | Light / Dark / System, persisted in `localStorage`, `prefers-color-scheme` honoured, `prefers-reduced-motion` respected |
+| Runtime deps | `ssh2`, `@xterm/xterm`, `@xterm/addon-fit`, `electron-updater` |
+| Build | `electron-builder` 26 → NSIS x64, GitHub release feed, signing hash sha256 (certificate from `CSC_LINK`) |
+| Window | `contextIsolation: true`, `nodeIntegration: false`, **`sandbox: true`**, one `window.dooext` bridge, navigation pinned to the app's own `file://` page |
 
-The renderer is a single ES module (`src/renderer/app.js`), enforced by a strict CSP in
-`index.html:6` (`default-src 'self'`, no inline scripts, inline styles allowed).
+### Main-process modules added in the pass
 
-### Electron window (`src/main/main.js:26-43`)
+| File | Responsibility |
+|---|---|
+| `src/main/lib/sudo-plan.js` | pure parse/plan/verify for grant + revoke, so a demotion cannot be a silent no-op |
+| `src/main/lib/ipc-guard.js` | sender check (own `file://` page only), bounded plain-JSON arguments, per-channel rules for commands, paths, sessions and links |
+| `src/main/log.js` | JSON-lines logger, size rotation, redaction of passwords/tokens/keys, crash + rejection hooks |
+| `src/main/window-state.js` | saved bounds, clamped to the displays that exist now |
+| `src/main/updates.js` | `electron-updater` wiring for packaged builds only, installs on quit |
 
-```js
-width: 1280, height: 820, minWidth: 940, minHeight: 620,
-backgroundColor: '#1d0d38', autoHideMenuBar: true,
-webPreferences: { preload: …/preload.js, contextIsolation: true,
-                  nodeIntegration: false, sandbox: false }
-```
-
-- Standard OS frame (no `frame:false`, so no custom titlebar).
-- Single-instance lock; a second launch focuses the existing window.
-- `setWindowOpenHandler` sends `http(s)` links to `shell.openExternal`, denies the rest.
-- `before-quit` closes tunnels, terminals, Docker proxies and ssh sessions.
-- Preload exposes exactly one global — `window.dooext` — through `contextBridge`, with
-  ~60 `ipcRenderer.invoke` wrappers and no Node surface.
+All ~85 IPC channels now register through one `handle()` wrapper in `src/main/ipc.js`, so no
+handler can be reached from a foreign page or with an argument of the wrong shape.
 
 ---
 
-## 2. UI & component structure
+## 2. Design system
 
-Layout is a **two-column app shell with a sticky grouped nav and a full-pane panel pattern**:
-
-```
-.app  grid-template-columns: 288px 1fr        (collapses to a 78px rail)
-├─ aside.sidebar   brand · Applications · Servers · footer FAB + Settings
-└─ main.main       white card, radius 14, padding 26/32
-   ├─ .header      h2 30px · chips · Auto · ⟳ Refresh · Close
-   └─ .server-layout  grid 176px minmax(0,1fr)
-      ├─ nav.server-side   5 groups / 14 tabs, sticky, max-height calc(100vh - 150px)
-      └─ #server-body       .subtabs strip + the tab's body
-.panel-root        a "panel" replaces #main (page, not dialog)
-.toasts            fixed bottom-right
-```
-
-**Views implemented** (`app.js:1040`, `1455`, `1689`, `1744`):
-
-- Project view (local Odoo stacks).
-- **Server view with 14 tabs**: Overview, System, Services, Processes, Users, Docker,
-  Network, Storage, Packages, Backups, Logs, Files, Terminal, Console — grouped as
-  *This server / Running here / Network and data / Maintenance / Hands on*
-  (`app.js:1421-1427`).
-- **Settings** screen: application facts, servers table, per-server facts.
-- Third-level sub-views via `subTabs()` (`app.js:2786`) inside Docker, Network,
-  Backups, Storage and Users.
-
-Composition is string-returning render functions (`serverDockerBody`,
-`serverNetworkBody`, `openUserPanel`, …) injected with `innerHTML`. There is no
-component tree, virtual DOM or router. Interaction is declarative: `data-sact`,
-`data-set`, `data-stab`, `data-sub` attributes routed through a few very large
-`switch` statements (`onServerAction` spans hundreds of cases).
-
-**Panels** (`modal()`, `app.js:139`) deliberately replace the main pane instead of
-floating over it: `.panel` max-width 720px, `.panel.wide` 1000px, fixed
-`header / .body / footer` slots, `Esc` closes (`app.js:5720`). One generic
-`formModal()` (`app.js:2318`) generates every simple form so their markup cannot drift.
+- **Tokens** (`tokens.css`): spacing scale, type ramp 11/12/13/15/19/30, radii, elevation,
+  motion durations/easings, semantic colours (`--surface-1/2`, `--border`, `--text`,
+  `--chip-ok/warn/bad`, `--accent`, `--accent-fill`).
+- **Contrast**: `--accent-fill: #d62f83` is the filled-button colour because white on it is
+  4.57:1; `--text-faint: #6e7280` is 4.79:1 on the content surface. Both were pushed to
+  AA by `test/a11y.test.js`, which asserts the pairs in light and dark.
+- **Density**: compact/comfortable is a data attribute on the grid, remembered in
+  `localStorage` (`dooext.density`).
+- **Motion**: durations and easings come from tokens; `@media (prefers-reduced-motion:
+  reduce)` collapses transitions and animations.
 
 ---
 
-## 3. Styling & design system
+## 3. Interaction model
 
-### Tokens (`styles.css:1-18`) — partial tokenisation
-
-```css
---purple-900 #150627  --purple-800 #1d0d38  --purple-700 #2a1252
---purple-600 #3a1d69  --purple-500 #4a2a86
---pink #ff4fa3        --pink-dark #e13b8c
---ink #1f2233  --ink-soft #6b7080  --line #e7e7ef  --bg #fff
---danger #e5484d  --ok #26b46b  --warn #c47f17
---radius 10px     --font "Segoe UI", system-ui, -apple-system, sans-serif
-```
-
-- **Palette** — deep purple chrome (sidebar and body background) against a light,
-  near-neutral content surface; a single hot-pink accent for primary actions, active
-  nav and spinners; semantic green/amber/red only inside chips and notices.
-- **Typography** — one family, no type tokens. Sizes are ad-hoc: `h2 30px`, panel
-  `h3 19px`, body/buttons `13px`, `.busy 12px`, `.side-group 9.5px` uppercase with
-  `0.13em` tracking, chips ~11–12px. No fluid scale, no `clamp()`.
-- **Spacing** — no scale: literals (26/32 pane padding, gaps 2/6/8/10/12/14/18/26)
-  plus inline `style="margin-top:28px"` inside templates. Control sizing was recently
-  normalised (29px buttons/inputs, 19px chips) but those numbers live in rules, not
-  variables.
-- **Theme** — light content / dark shell, **single theme**. No dark mode, no
-  `prefers-color-scheme`, no theme switch; `--purple-*` values are hardcoded rather
-  than derived.
-- **Organisation** — one flat stylesheet sectioned by comment banners, mostly
-  single-class selectors. Several raw hex values bypass the tokens (`#fdeef6`,
-  `#f6f3fb`, `#cfcbe0`, `#e2dcf3`, `#120827`). Styling is applied exclusively through
-  class names emitted by JS templates.
-- **Responsiveness** — only two media queries, both `max-width: 1100px`
-  (`styles.css:697`, `1841`), which restack the server nav above the pane.
+- **Navigation**: sidebar (applications + servers) → grouped tab column → sub-tabs, with a
+  **breadcrumb header** and a persistent per-tab toolbar. `Ctrl+K` opens the command palette
+  over servers, tabs, accounts and actions (arrows/Enter/Esc, live filter).
+- **Detail views are drawers** (`panels/drawer.js`): the list stays visible, the drawer is a
+  `role="dialog"` with a scrim, focus trap, focus return and Esc/overlay close.
+- **Grid**: sortable headers with `aria-sort`, sticky head, density toggle, kebab menu for
+  secondary row actions, one primary action per row, row click or Enter opens the drawer.
+- **Refresh**: `renderRegion()` patches a region and restores focused field, caret and scroll
+  positions; the last payload stays visible under an `is-refreshing` veil, and first loads use
+  a skeleton rather than a blank pane.
+- **Jobs**: every SSH command emits start/end on `server:job`; the per-tab strip shows the
+  redacted command, status and duration (e.g. `Done ufw status 217 ms`).
+- **Health**: a background `server:ping` colours a dot in the sidebar and reports latency
+  ("Answers in 409 milliseconds").
 
 ---
 
-## 4. UX & interaction patterns
+## 4. Accessibility
 
-- **Navigation** — three levels: sidebar (app/server) → grouped side tabs → sub-tab
-  strip. Each level does a full `innerHTML` re-render of `#main`; the active sub-view is
-  remembered per strip in `state.subnav`, so leaving and returning lands where you left.
-- **Reads are explicit, never ambient** — opening a tab triggers `loadServerTab()`;
-  `state.serverBusy` drives a disabled `⟳ Reading` button; `Auto` re-reads every 15 s
-  for auto-eligible tabs; a `tab-read-at` caption says when data was last read.
-- **Loading** — `.spinner` (13px ring, `spin 700ms`) inside buttons, plus
-  `<p class="busy"><span class="spinner"></span> Asking host…</p>` before the first payload.
-- **Errors** — three tiers: `.notice.bad` with *Try again* / *Edit the server*,
-  `.notice.warn` for missing root or missing Docker, and per-row `.chip.bad` /
-  `.chip.warn` / `.row-note` explanations (e.g. "this user is not in the docker group").
-  `renderServerBody` short-circuits on `${tab}:error`, so a failure never blanks the app.
-- **Confirmation** — destructive actions open a panel with an explicit danger button and
-  a sentence describing the exact remote command; no `confirm()`.
-- **Feedback** — `toast(message, kind)`: 5 s for info/ok, 9 s for bad, bottom-right,
-  `toast-in` slide, colour-coded left border.
-- **Accessibility (measured)** — 8 `aria-*` attributes in total; `aria-label` on the
-  navs, `aria-current` on the active sub-tab, `role="region"` on panels,
-  `:focus-visible` rings on buttons/inputs/selects. **Missing**: no `aria-live` on
-  toasts or spinners, no focus trap or focus return for panels, no skip link, no
-  keyboard path through the two nav columns, colour-only status chips, 9.5px group labels.
+- `aria-live="polite"` toast region plus a separate assertive `role="alert"` region.
+- Skip link to `#main`; landmarks for the two sidebar columns and the tab column.
+- Roving tabindex + arrow-key navigation for the sidebar columns and the section nav
+  (`lib/dom.js: wireRovingNav`), with a MutationObserver so re-renders keep one tab stop.
+- `aria-describedby` hints on form fields, labels on icon-only controls, `aria-expanded` on
+  menus, `aria-current` on the active tab, non-colour status text on every chip.
+- axe-core over the shell (WCAG 2.0 A/AA) runs in `test/a11y.test.js`, alongside the
+  computed contrast assertions.
 
 ---
 
-## 5. Areas for improvement
+## 5. Safety and durability
 
-### Structural / maintainability
-
-1. A 5.7k-line renderer module plus a 1.9k-line stylesheet is the single biggest ceiling
-   on a redesign. Split per tab (`views/overview.js`, `views/docker.js`, …) and per panel,
-   with one `actions.js` router instead of a 6,000-case switch.
-2. Replace global `innerHTML` re-render with a tiny reactive layer (Preact/Lit, no build
-   step needed) or per-region patching — today every filter keystroke or refresh discards
-   scroll position and focus in the pane.
-3. Tokenise the rest of the design: spacing scale, type ramp, surface/border tints,
-   radii, and *semantic* colour (`--surface-2`, `--chip-ok-bg`) instead of raw hex
-   sprinkled through rules and inline styles.
-
-### Visual / design system
-
-4. **The three-level nav is the most dated surface.** 14 side tabs + sub-tabs + header
-   toggles. Flatten it to one nav column plus a **command palette (Ctrl+K)** that jumps to
-   a tab, server or account, and a persistent per-tab toolbar. A breadcrumb in the header
-   would close the "where am I" gap the panel pattern creates.
-5. **Detail views should be drawers, not page replacements.** The per-account screen reads
-   well, but replacing `#main` loses the list you were scanning. A right-side sheet
-   (400–480px, list stays visible, `Esc`/overlay close, focus trap) fits the
-   "settings pane" metaphor and keeps context.
-6. **Row action clutter** — users/groups/services rows carry 2–5 inline buttons. Move
-   secondary actions into a kebab menu, keep one primary action, and let the row itself
-   open the detail sheet.
-7. **Table craft** — no sortable headers, no sticky header on long tables, magic
-   `nth-child` percentage widths per table, no column resize or density control. One
-   `dataGrid` helper (sort, sticky head, kebab actions, compact/comfortable density)
-   would remove a whole class of overflow bugs.
-8. **Dark mode is half-built** — the shell is already `#1d0d38`. Adding
-   `prefers-color-scheme` plus a Light/Dark/System switch is mostly promoting the existing
-   variables and auditing the hardcoded whites (`#fff`, `#faf9ff`, `#fdeef6`).
-9. **Motion & polish tokens** — only two keyframes exist (`spin`, `toast-in`); add shared
-   durations/easings and respect `prefers-reduced-motion`.
-10. **Typography** — adopt a real ramp (11/12/13/15/19/30) and raise the smallest labels
-    from 9.5px; the app is dense but currently trades legibility for compactness.
-
-### Interaction / UX
-
-11. Skeletons instead of a one-line "Asking host…" paragraph for table-shaped loads, and
-    keep the last payload visible under a subtle "refreshing" veil rather than a blank pane.
-12. Toast-only feedback for long root operations (userdel, gpasswd, netplan apply) is thin:
-    an inline job strip per tab showing the exact command and its duration would match the
-    app's otherwise excellent "say what will happen" copy.
-13. Server health deserves a first-class home — a status dot plus latency on the sidebar
-    server rows, instead of only a chip after a manual read.
-14. Fill the remaining a11y gaps: an `aria-live="polite"` region for toasts, focus
-    trap/return on panels, keyboard navigation for the tab columns, `aria-describedby`
-    for form-field hints.
+- **Sudo password**: encrypted with Electron `safeStorage` (DPAPI) and never returned to the
+  renderer — it only learns `hasSudoPassword`. The config file holds ciphertext.
+- **IPC**: sender pinned to `file://`; arguments cloned into bounded plain JSON with no
+  `__proto__`/`constructor`/`prototype`; per-channel checks for `server:run`,
+  terminal sessions, file paths, service/container actions and `shell:openExternal`
+  (`http`/`https` only).
+- **Logs**: `userData/logs/dooext.log`, JSON lines, 2 MB rotation, passwords/tokens/PEM
+  blocks/`Authorization` headers redacted; uncaught exceptions and rejections are recorded.
+- **Window**: bounds remembered; a saved position is reused only when it overlaps a current
+  display, otherwise the window re-centres.
+- **Navigation**: `will-navigate` and `setWindowOpenHandler` keep the pane on the app's own
+  file and send links to the browser.
 
 ---
 
-## Appendix — state of the tree at the time of this audit
+## 6. Verification actually run (this pass)
 
-The Users tab was just split into three sub-views (**Users / Groups / Administrators**)
-with an account-type column and a per-account detail panel (`openUserPanel`).
+| Check | Result |
+|---|---|
+| `node --check` on every changed module | pass |
+| `npm test` | **98/98** (84 sudo/domain, 4 axe/contrast, 10 hardening) |
+| `npm run smoke` (real Electron boot, `sandbox: true`) | exit 0, `messages: []`, bridge present, 4 stylesheets |
+| `npm run lint` (ESLint 9 flat config) | 0 errors, 28 warnings (unused vars/dead disable comments) |
+| `npx playwright test e2e/shell.spec.js` | **4/4** — boot, clean console, Ctrl+K palette, Settings round trip |
+| Window state + log files on disk | `window-state.json` and JSON-lines `logs/dooext.log` written by real runs |
+| Server-backed Playwright flows | **skipped by design** — need a disposable host (see Deferred) |
 
-Verified live on `srv_odoo_local`:
+---
 
-- 34 users / 59 groups / 2 administrators listed; all three sub-views render with
-  0 horizontal overflow and 0 clipped controls.
-- A throwaway account was created, renamed, promoted to administrator, then deleted
-  cleanly through the panel.
-- `node --check src/renderer/app.js` passes, `npm test` is **76/76**.
-- The temporary `dooextprobe` account was removed; the `sudo` group is back to
-  `unfadmin` only; all probe scripts were deleted.
+## 7. Deferred, with reasons
 
-**Open item:** in that live test, the new **"Make standard"** toggle closed the panel and
-showed no error but left the account in the `sudo` group, while "Make administrator"
-worked immediately. The pre-existing *Revoke* button path in the Administrators view
-(`app.js:4871`) is the place to compare.
+1. **Full flattening of the nav into one column.** The tab column still groups 14 tabs; the
+   palette, breadcrumbs and toolbar cover jumping. Flattening 14 peers into one list made the
+   scan worse in testing, so the grouping stayed.
+2. **Resizable grid columns.** Sort, sticky head, density, kebab and row-click landed;
+   resizing needs per-table persistence and the tables already fit the 940px minimum width.
+3. **The rest of the `onServerAction` switch.** Navigation and grid domains now dispatch
+   through the registry; the remaining domains are still `case` branches, migrated one domain
+   at a time because each needs a live host to prove no behaviour changed.
+4. **Server-backed E2E.** `e2e/remote.spec.js` is written and gated behind
+   `DOOEXT_E2E_SERVER_LABEL` (+ `DOOEXT_E2E_ALLOW_MUTATIONS=1`). The mission forbids
+   destructive actions on the live server, so the account create/promote/demote/delete flow
+   has not been executed here. Point it at a throwaway VM to run it.
+5. **axe-core against the running app.** The test evaluates the real `index.html` in jsdom;
+   jsdom cannot lay out the rendered tables, so the grid was audited manually (labels,
+   `aria-sort`, focus order) instead.
+6. **Dark-mode visual QA of every view.** Computed colours were verified over CDP; each tab
+   was not screenshotted in dark mode after the accent change.
+7. **Code signing certificate.** `win.signingHashAlgorithms` and `verifyUpdateCodeSignature`
+   are configured, but there is no certificate in this workspace: set `CSC_LINK` and
+   `CSC_KEY_PASSWORD` (or `WIN_CSC_*`) in the release environment.
+8. **Update feed.** `build.publish` points at `github.com/dooext/dooext`; it must match the
+   real release repository before an installed build can find updates.
+
+---
+
+## Appendix — baseline findings and their outcome
+
+The pre-pass audit reported: a single 5.7k-line renderer and 1.9k-line stylesheet; a
+6,000-case action switch; global `innerHTML` re-renders that discarded focus, scroll and
+filter text; partial tokenisation with raw hex and inline styles; a single theme with no dark
+mode; glyph icons; three-level navigation; detail panels that replaced the main pane; row
+action clutter; no sortable/sticky/resizable tables; toast-only feedback for long jobs; no
+per-server health; and 8 `aria-*` attributes with no focus trap, skip link or keyboard path.
+
+Each of those is now addressed by the sections above, except the four items listed under
+Deferred (resizable columns, complete registry migration, flattened nav, and the gated
+server-backed E2E run).
+
+### Live evidence collected on `srv_odoo_local` during the pass
+
+- 34 users / 59 groups / 2 administrators listed; sorting, density, kebab menus and row-click
+  drawers exercised over CDP; the job strip showed `Done ufw status 217 ms`.
+- The Users grid initially squeezed its actions column (a flexed `<td>`) and truncated status
+  chips; fixed with `.actions-inline`, `display: table-cell` and explicit column widths.
+- Palette opened with 22 rows, filtered and closed on Esc; the drawer kept `#main` visible
+  with focus inside.
+- The original defect — **"Make standard" leaving the account in `sudo`** — is fixed and
+  covered by `test/accounts.test.js`: the revoke path now removes every privilege group plus
+  the sudoers drop-in, re-reads the server and reports the result it actually observed.
+- The temporary probe account and scripts were removed; the `sudo` group is back to
+  `unfadmin` only.

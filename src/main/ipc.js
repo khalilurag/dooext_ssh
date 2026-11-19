@@ -27,7 +27,14 @@ const backups = require('./backups');
 const netplan = require('./netplan');
 const networkConfig = require('./network-config');
 const tunnel = require('./tunnel');
+const ipcGuard = require('./lib/ipc-guard');
+const log = require('./log');
 const { COUNTRIES } = require('./lib/countries');
+
+const logger = log.createLogger({
+  fileGetter: () => path.join(app.getPath('userData'), 'logs', 'dooext.log'),
+  mirror: !app.isPackaged,
+});
 
 /**
  * Every channel returns a plain serialisable object: {ok, ...} or {ok:false,
@@ -93,6 +100,33 @@ async function waitForSite(project) {
   return odooHttp.waitForServer(project.httpPort, { attempts: 20, delayMs: 1500 });
 }
 
+/**
+ * Every channel goes through one door. A message from anything other than this
+ * app's own page is refused, its arguments are reduced to bounded plain JSON,
+ * and an unexpected throw still comes back as {ok:false} instead of escaping.
+ */
+function handle(channel, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!ipcGuard.isTrustedSender(event)) {
+      logger.warn('refused an IPC message from an untrusted page', { channel });
+      return { ok: false, error: 'This request did not come from the dooext window.' };
+    }
+    let checked;
+    try {
+      checked = ipcGuard.checkArguments(channel, args);
+    } catch (error) {
+      logger.warn('refused an invalid IPC message', { channel, error });
+      return fail(error);
+    }
+    try {
+      return await handler(event, ...checked);
+    } catch (error) {
+      logger.error(`unhandled error in ${channel}`, error);
+      return fail(error);
+    }
+  });
+}
+
 function register(mainWindow) {
   const send = (channel, payload) => {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
@@ -101,7 +135,7 @@ function register(mainWindow) {
   // What is running on the server, as it happens: the job strip reads this.
   ssh.onJob((job) => send('server:job', job));
 
-  ipcMain.handle('server:ping', (_event, id) =>
+  handle('server:ping', (_event, id) =>
     guard(async () => {
       const server = serverById(id);
       if (!server) return { ok: false, error: 'That server is not configured any more.' };
@@ -112,7 +146,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('app:info', () =>
+  handle('app:info', () =>
     guard(async () => {
       const dockerInfo = await docker.info();
       return {
@@ -126,7 +160,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('app:openRoot', () =>
+  handle('app:openRoot', () =>
     guard(async () => {
       const root = settings.resolvedRoot();
       const error = await shell.openPath(root);
@@ -134,7 +168,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('app:setAppsRoot', (_event, dir) =>
+  handle('app:setAppsRoot', (_event, dir) =>
     guard(async () => {
       // null resets to auto-detection; undefined (no argument) opens the picker.
       if (dir === null) return { ok: true, settings: settings.setAppsRoot(null) && settings.all() };
@@ -146,16 +180,16 @@ function register(mainWindow) {
 
   /* ---------------- servers ---------------- */
 
-  ipcMain.handle('servers:list', () => guard(async () => ({ ok: true, servers: servers.list() })));
+  handle('servers:list', () => guard(async () => ({ ok: true, servers: servers.list() })));
 
-  ipcMain.handle('servers:save', (_event, payload) =>
+  handle('servers:save', (_event, payload) =>
     guard(async () => {
       const server = servers.save(payload || {});
       return { ok: true, server, servers: servers.list() };
     }),
   );
 
-  ipcMain.handle('servers:remove', (_event, id) =>
+  handle('servers:remove', (_event, id) =>
     guard(async () => {
       const using = projects
         .list()
@@ -170,11 +204,11 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('servers:test', (_event, payload) => guard(async () => servers.test(payload)));
+  handle('servers:test', (_event, payload) => guard(async () => servers.test(payload)));
 
   // The sudo password is encrypted in the app's settings and never returned:
   // the renderer only learns whether one is saved.
-  ipcMain.handle('servers:setSudoPassword', (_event, payload) =>
+  handle('servers:setSudoPassword', (_event, payload) =>
     guard(async () => {
       const { id, password } = payload || {};
       const result = servers.setSudoPassword(id, password);
@@ -185,7 +219,7 @@ function register(mainWindow) {
 
   // A password is used once: it installs this app's public key, then the server
   // is saved with the key and the password is gone.
-  ipcMain.handle('servers:installKey', (_event, payload) =>
+  handle('servers:installKey', (_event, payload) =>
     guard(async () => {
       const { password, ...rest } = payload || {};
       const keyDir = path.join(app.getPath('userData'), 'keys');
@@ -196,7 +230,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('servers:browseKey', () =>
+  handle('servers:browseKey', () =>
     guard(async () => {
       const chosen = await dialog.showOpenDialog(mainWindow, {
         title: 'Choose the private key',
@@ -219,99 +253,99 @@ function register(mainWindow) {
   // paints ("Installing Docker Engine…", "apt-get upgrade…").
   const serverProgress = (payload) => send('projects:progress', { stage: 'server', message: payload.message });
 
-  ipcMain.handle('server:overview', (_event, id) => guard(async () => system.overview(serverById(id))));
-  ipcMain.handle('server:systemFacts', (_event, id) => guard(async () => system.systemFacts(serverById(id))));
-  ipcMain.handle('server:setHostname', (_event, payload) =>
+  handle('server:overview', (_event, id) => guard(async () => system.overview(serverById(id))));
+  handle('server:systemFacts', (_event, id) => guard(async () => system.systemFacts(serverById(id))));
+  handle('server:setHostname', (_event, payload) =>
     guard(async () => system.setHostname(serverById(payload && payload.id), payload && payload.hostname)),
   );
-  ipcMain.handle('server:setTimezone', (_event, payload) =>
+  handle('server:setTimezone', (_event, payload) =>
     guard(async () => system.setTimezone(serverById(payload && payload.id), payload && payload.timezone)),
   );
-  ipcMain.handle('server:power', (_event, payload) =>
+  handle('server:power', (_event, payload) =>
     guard(async () => system.power(serverById(payload && payload.id), payload && payload.action)),
   );
-  ipcMain.handle('server:processes', (_event, id) => guard(async () => system.processes(serverById(id))));
+  handle('server:processes', (_event, id) => guard(async () => system.processes(serverById(id))));
 
   // Accounts, groups and sudo. Every action validates its own input and the
   // admin-protection rules live in accounts.js, not only in this UI.
-  ipcMain.handle('server:accounts', (_event, id) => guard(async () => accounts.accounts(serverById(id))));
-  ipcMain.handle('server:createUser', (_event, payload) => guard(async () => accounts.createUser(serverById(payload.id), payload.user || {})));
-  ipcMain.handle('server:updateUser', (_event, payload) => guard(async () => accounts.updateUser(serverById(payload.id), payload.user || {})));
-  ipcMain.handle('server:deleteUser', (_event, payload) => guard(async () => accounts.deleteUser(serverById(payload.id), payload.user || {})));
-  ipcMain.handle('server:lockUser', (_event, payload) =>
+  handle('server:accounts', (_event, id) => guard(async () => accounts.accounts(serverById(id))));
+  handle('server:createUser', (_event, payload) => guard(async () => accounts.createUser(serverById(payload.id), payload.user || {})));
+  handle('server:updateUser', (_event, payload) => guard(async () => accounts.updateUser(serverById(payload.id), payload.user || {})));
+  handle('server:deleteUser', (_event, payload) => guard(async () => accounts.deleteUser(serverById(payload.id), payload.user || {})));
+  handle('server:lockUser', (_event, payload) =>
     guard(async () => accounts.setLocked(serverById(payload.id), payload.name, !!payload.locked)),
   );
-  ipcMain.handle('server:userPassword', (_event, payload) =>
+  handle('server:userPassword', (_event, payload) =>
     guard(async () => accounts.setPassword(serverById(payload.id), payload.name, payload.password)),
   );
-  ipcMain.handle('server:userExpiry', (_event, payload) =>
+  handle('server:userExpiry', (_event, payload) =>
     guard(async () => accounts.setExpiry(serverById(payload.id), payload.name, payload.days)),
   );
-  ipcMain.handle('server:userKeys', (_event, payload) => guard(async () => accounts.sshKeys(serverById(payload.id), payload.name)));
-  ipcMain.handle('server:addKey', (_event, payload) =>
+  handle('server:userKeys', (_event, payload) => guard(async () => accounts.sshKeys(serverById(payload.id), payload.name)));
+  handle('server:addKey', (_event, payload) =>
     guard(async () => accounts.addSshKey(serverById(payload.id), payload.name, payload.key)),
   );
-  ipcMain.handle('server:removeKey', (_event, payload) =>
+  handle('server:removeKey', (_event, payload) =>
     guard(async () => accounts.removeSshKey(serverById(payload.id), payload.name, payload.key)),
   );
-  ipcMain.handle('server:createGroup', (_event, payload) => guard(async () => accounts.createGroup(serverById(payload.id), payload)));
-  ipcMain.handle('server:renameGroup', (_event, payload) => guard(async () => accounts.renameGroup(serverById(payload.id), payload)));
-  ipcMain.handle('server:deleteGroup', (_event, payload) => guard(async () => accounts.deleteGroup(serverById(payload.id), payload)));
-  ipcMain.handle('server:groupMember', (_event, payload) =>
+  handle('server:createGroup', (_event, payload) => guard(async () => accounts.createGroup(serverById(payload.id), payload)));
+  handle('server:renameGroup', (_event, payload) => guard(async () => accounts.renameGroup(serverById(payload.id), payload)));
+  handle('server:deleteGroup', (_event, payload) => guard(async () => accounts.deleteGroup(serverById(payload.id), payload)));
+  handle('server:groupMember', (_event, payload) =>
     guard(async () =>
       payload.action === 'remove'
         ? accounts.removeMember(serverById(payload.id), payload)
         : accounts.addMember(serverById(payload.id), payload),
     ),
   );
-  ipcMain.handle('server:grantSudo', (_event, payload) => guard(async () => accounts.grantSudo(serverById(payload.id), payload.name)));
-  ipcMain.handle('server:revokeSudo', (_event, payload) => guard(async () => accounts.revokeSudo(serverById(payload.id), payload.name)));
-  ipcMain.handle('server:validateSudoers', (_event, id) => guard(async () => accounts.validateSudoers(serverById(id))));
-  ipcMain.handle('server:signalProcess', (_event, payload) =>
+  handle('server:grantSudo', (_event, payload) => guard(async () => accounts.grantSudo(serverById(payload.id), payload.name)));
+  handle('server:revokeSudo', (_event, payload) => guard(async () => accounts.revokeSudo(serverById(payload.id), payload.name)));
+  handle('server:validateSudoers', (_event, id) => guard(async () => accounts.validateSudoers(serverById(id))));
+  handle('server:signalProcess', (_event, payload) =>
     guard(async () => system.signalProcess(serverById(payload && payload.id), payload && payload.pid, payload && payload.signal)),
   );
-  ipcMain.handle('server:services', (_event, id) => guard(async () => system.services(serverById(id))));
+  handle('server:services', (_event, id) => guard(async () => system.services(serverById(id))));
 
-  ipcMain.handle('server:serviceAction', (_event, payload) =>
+  handle('server:serviceAction', (_event, payload) =>
     guard(async () => {
       const { id, unit, action } = payload || {};
       return system.serviceAction(serverById(id), unit, action);
     }),
   );
 
-  ipcMain.handle('server:serviceLogs', (_event, payload) =>
+  handle('server:serviceLogs', (_event, payload) =>
     guard(async () => {
       const { id, unit, lines } = payload || {};
       return system.serviceLogs(serverById(id), unit, lines);
     }),
   );
 
-  ipcMain.handle('server:logs', (_event, payload) =>
+  handle('server:logs', (_event, payload) =>
     guard(async () => system.journal(serverById(payload && payload.id), payload || {})),
   );
 
-  ipcMain.handle('server:files', (_event, payload) =>
+  handle('server:files', (_event, payload) =>
     guard(async () => serverFiles.list(serverById(payload && payload.id), payload && payload.path)),
   );
-  ipcMain.handle('server:filesMkdir', (_event, payload) =>
+  handle('server:filesMkdir', (_event, payload) =>
     guard(async () => serverFiles.mkdir(serverById(payload && payload.id), payload && payload.dir, payload && payload.name)),
   );
-  ipcMain.handle('server:filesRename', (_event, payload) =>
+  handle('server:filesRename', (_event, payload) =>
     guard(async () => serverFiles.rename(serverById(payload && payload.id), payload && payload.path, payload && payload.name)),
   );
-  ipcMain.handle('server:filesDelete', (_event, payload) =>
+  handle('server:filesDelete', (_event, payload) =>
     guard(async () => serverFiles.remove(serverById(payload && payload.id), payload && payload.paths)),
   );
-  ipcMain.handle('server:filesCopy', (_event, payload) =>
+  handle('server:filesCopy', (_event, payload) =>
     guard(async () => serverFiles.copy(serverById(payload && payload.id), payload && payload.paths, payload && payload.target)),
   );
-  ipcMain.handle('server:filesMove', (_event, payload) =>
+  handle('server:filesMove', (_event, payload) =>
     guard(async () => serverFiles.move(serverById(payload && payload.id), payload && payload.paths, payload && payload.target)),
   );
 
   // The terminal streams the other way: output arrives as webContents events,
   // keyed by session id, so a second tab cannot read the first one's shell.
-  ipcMain.handle('server:terminalOpen', (_event, payload) =>
+  handle('server:terminalOpen', (_event, payload) =>
     guard(async () =>
       terminal.open(
         payload && payload.id,
@@ -323,51 +357,51 @@ function register(mainWindow) {
       ),
     ),
   );
-  ipcMain.handle('server:terminalInput', (_event, payload) =>
+  handle('server:terminalInput', (_event, payload) =>
     guard(async () => terminal.write(payload && payload.sessionId, payload && payload.data)),
   );
-  ipcMain.handle('server:terminalResize', (_event, payload) =>
+  handle('server:terminalResize', (_event, payload) =>
     guard(async () => terminal.resize(payload && payload.sessionId, payload && payload.cols, payload && payload.rows)),
   );
-  ipcMain.handle('server:terminalClose', (_event, payload) =>
+  handle('server:terminalClose', (_event, payload) =>
     guard(async () => terminal.close(payload && payload.sessionId)),
   );
 
   // The Docker tab talks to the Engine API through a forwarded docker.sock
   // rather than running the docker CLI, so its answers are JSON, not terminal text.
-  ipcMain.handle('server:containers', (_event, id) => guard(async () => dockerApi.containers(serverById(id))));
+  handle('server:containers', (_event, id) => guard(async () => dockerApi.containers(serverById(id))));
 
-  ipcMain.handle('server:dockerStore', (_event, id) => guard(async () => dockerApi.store(serverById(id))));
+  handle('server:dockerStore', (_event, id) => guard(async () => dockerApi.store(serverById(id))));
 
-  ipcMain.handle('server:dockerRemove', (_event, payload) =>
+  handle('server:dockerRemove', (_event, payload) =>
     guard(async () => {
       const { id, kind, ref } = payload || {};
       return dockerApi.removeFromStore(serverById(id), kind, ref);
     }),
   );
 
-  ipcMain.handle('server:dockerPrune', (_event, payload) =>
+  handle('server:dockerPrune', (_event, payload) =>
     guard(async () => {
       const { id, target } = payload || {};
       return dockerApi.prune(serverById(id), target);
     }),
   );
 
-  ipcMain.handle('server:containerAction', (_event, payload) =>
+  handle('server:containerAction', (_event, payload) =>
     guard(async () => {
       const { id, container, action } = payload || {};
       return dockerApi.containerAction(serverById(id), container, action);
     }),
   );
 
-  ipcMain.handle('server:containerInspect', (_event, payload) =>
+  handle('server:containerInspect', (_event, payload) =>
     guard(async () => {
       const { id, container } = payload || {};
       return dockerApi.inspect(serverById(id), container);
     }),
   );
 
-  ipcMain.handle('server:containerLogsOpen', (_event, payload) =>
+  handle('server:containerLogsOpen', (_event, payload) =>
     guard(async () => {
       const { id, container, tail } = payload || {};
       return dockerApi.openLogs(serverById(id), container, { tail }, {
@@ -377,54 +411,54 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('server:containerLogsClose', (_event, payload) =>
+  handle('server:containerLogsClose', (_event, payload) =>
     guard(async () => dockerApi.closeLogs(payload && payload.sessionId)),
   );
 
-  ipcMain.handle('server:share', (_event, payload) =>
+  handle('server:share', (_event, payload) =>
     guard(async () => {
       const { id, container } = payload || {};
       return share.info(serverById(id), container);
     }),
   );
 
-  ipcMain.handle('server:sharePublish', (_event, payload) =>
+  handle('server:sharePublish', (_event, payload) =>
     guard(async () => {
       const { id, container } = payload || {};
       return share.publish(serverById(id), container);
     }),
   );
 
-  ipcMain.handle('server:shareUnpublish', (_event, payload) =>
+  handle('server:shareUnpublish', (_event, payload) =>
     guard(async () => {
       const { id, container } = payload || {};
       return share.unshare(serverById(id), container);
     }),
   );
 
-  ipcMain.handle('server:containerExec', (_event, payload) =>
+  handle('server:containerExec', (_event, payload) =>
     guard(async () => {
       const { id, container, command, timeoutMs } = payload || {};
       return dockerApi.execIn(serverById(id), container, command, { timeoutMs });
     }),
   );
 
-  ipcMain.handle('server:containerStats', (_event, payload) =>
+  handle('server:containerStats', (_event, payload) =>
     guard(async () => {
       const { id, container } = payload || {};
       return dockerApi.stats(serverById(id), container);
     }),
   );
 
-  ipcMain.handle('server:dockerInstall', (_event, id) =>
+  handle('server:dockerInstall', (_event, id) =>
     guard(async () => system.installDocker(serverById(id), { onProgress: serverProgress })),
   );
 
   // Backups: the dump itself is produced on the server; only a download moves
   // bytes to this machine.
-  ipcMain.handle('server:backupSources', (_event, id) => guard(async () => backups.sources(serverById(id))));
+  handle('server:backupSources', (_event, id) => guard(async () => backups.sources(serverById(id))));
 
-  ipcMain.handle('server:backupList', (_event, id) =>
+  handle('server:backupList', (_event, id) =>
     guard(async () => {
       const server = serverById(id);
       const [listing, location, scheduled] = await Promise.all([
@@ -436,37 +470,37 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('server:backupScheduleSet', (_event, payload) =>
+  handle('server:backupScheduleSet', (_event, payload) =>
     guard(async () => {
       const { id, ...request } = payload || {};
       return backups.setSchedule(serverById(id), request);
     }),
   );
 
-  ipcMain.handle('server:backupScheduleClear', (_event, id) => guard(async () => backups.clearSchedule(serverById(id))));
+  handle('server:backupScheduleClear', (_event, id) => guard(async () => backups.clearSchedule(serverById(id))));
 
-  ipcMain.handle('server:backupCreate', (_event, payload) =>
+  handle('server:backupCreate', (_event, payload) =>
     guard(async () => {
       const { id, ...request } = payload || {};
       return backups.create(serverById(id), request);
     }),
   );
 
-  ipcMain.handle('server:backupRestore', (_event, payload) =>
+  handle('server:backupRestore', (_event, payload) =>
     guard(async () => {
       const { id, ...request } = payload || {};
       return backups.restore(serverById(id), request);
     }),
   );
 
-  ipcMain.handle('server:backupDelete', (_event, payload) =>
+  handle('server:backupDelete', (_event, payload) =>
     guard(async () => {
       const { id, name } = payload || {};
       return backups.remove(serverById(id), name);
     }),
   );
 
-  ipcMain.handle('server:backupDownload', async (event, payload) => {
+  handle('server:backupDownload', async (event, payload) => {
     const { id, name } = payload || {};
     try {
       const server = serverById(id);
@@ -479,48 +513,48 @@ function register(mainWindow) {
     }
   });
 
-  ipcMain.handle('server:network', (_event, id) => guard(async () => system.network(serverById(id))));
+  handle('server:network', (_event, id) => guard(async () => system.network(serverById(id))));
 
-  ipcMain.handle('server:storage', (_event, id) => guard(async () => storage.storage(serverById(id))));
+  handle('server:storage', (_event, id) => guard(async () => storage.storage(serverById(id))));
 
-  ipcMain.handle('server:storageUsage', (_event, payload) =>
+  handle('server:storageUsage', (_event, payload) =>
     guard(async () => {
       const { id, path } = payload || {};
       return storage.directoryUsage(serverById(id), path);
     }),
   );
 
-  ipcMain.handle('server:firewallRule', (_event, payload) =>
+  handle('server:firewallRule', (_event, payload) =>
     guard(async () => {
       const { id, port, action } = payload || {};
       return system.firewallRule(serverById(id), port, action);
     }),
   );
 
-  ipcMain.handle('server:firewallToggle', (_event, payload) =>
+  handle('server:firewallToggle', (_event, payload) =>
     guard(async () => {
       const { id, enabled } = payload || {};
       return system.firewallToggle(serverById(id), enabled);
     }),
   );
 
-  ipcMain.handle('server:netplanCheck', (_event, payload) =>
+  handle('server:netplanCheck', (_event, payload) =>
     guard(async () => {
       const { id, file, content } = payload || {};
       return netplan.check(serverById(id), { file, content });
     }),
   );
 
-  ipcMain.handle('server:netplanApply', (_event, payload) =>
+  handle('server:netplanApply', (_event, payload) =>
     guard(async () => {
       const { id, file, content } = payload || {};
       return netplan.apply(serverById(id), { file, content });
     }),
   );
 
-  ipcMain.handle('server:netplanKeep', (_event, id) => guard(async () => netplan.keep(serverById(id))));
+  handle('server:netplanKeep', (_event, id) => guard(async () => netplan.keep(serverById(id))));
 
-  ipcMain.handle('server:netplanRevert', (_event, payload) =>
+  handle('server:netplanRevert', (_event, payload) =>
     guard(async () => {
       const { id, file } = payload || {};
       return netplan.revert(serverById(id), { file });
@@ -529,34 +563,34 @@ function register(mainWindow) {
 
   // One interface at a time: the file this writes is the interface's own, and
   // the apply arms the same revert timer as the netplan editor.
-  ipcMain.handle('server:networkApply', (_event, payload) =>
+  handle('server:networkApply', (_event, payload) =>
     guard(async () => {
       const { id, iface, form } = payload || {};
       return networkConfig.apply(serverById(id), { iface, form });
     }),
   );
 
-  ipcMain.handle('server:networkLink', (_event, payload) =>
+  handle('server:networkLink', (_event, payload) =>
     guard(async () => {
       const { id, iface, up } = payload || {};
       return networkConfig.setLink(serverById(id), { iface, up });
     }),
   );
 
-  ipcMain.handle('server:packages', (_event, id) => guard(async () => system.packages(serverById(id))));
+  handle('server:packages', (_event, id) => guard(async () => system.packages(serverById(id))));
 
-  ipcMain.handle('server:installPackage', (_event, payload) =>
+  handle('server:installPackage', (_event, payload) =>
     guard(async () => {
       const { id, name } = payload || {};
       return system.installPackage(serverById(id), name, { onProgress: serverProgress });
     }),
   );
 
-  ipcMain.handle('server:updateAll', (_event, id) =>
+  handle('server:updateAll', (_event, id) =>
     guard(async () => system.updateAll(serverById(id), { onProgress: serverProgress })),
   );
 
-  ipcMain.handle('server:run', (_event, payload) =>
+  handle('server:run', (_event, payload) =>
     guard(async () => {
       const { id, command, sudo } = payload || {};
       return system.run(serverById(id), command, { sudo: !!sudo });
@@ -565,9 +599,9 @@ function register(mainWindow) {
 
   /* ---------------- projects ---------------- */
 
-  ipcMain.handle('projects:list', () => guard(async () => ({ ok: true, projects: projects.list(), settings: settings.all() })));
+  handle('projects:list', () => guard(async () => ({ ok: true, projects: projects.list(), settings: settings.all() })));
 
-  ipcMain.handle('projects:create', (_event, payload) =>
+  handle('projects:create', (_event, payload) =>
     guard(async () => {
       // A brand-new stack is an empty PostgreSQL server: Odoo would answer with
       // its "create your first database" form. createAndStart() starts it and
@@ -579,7 +613,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:remove', (_event, payload) =>
+  handle('projects:remove', (_event, payload) =>
     guard(async () => {
       const { name, keepFiles = false } = payload || {};
       const result = await projects.remove(name, { keepFiles });
@@ -588,7 +622,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:repair', (_event, name) =>
+  handle('projects:repair', (_event, name) =>
     guard(async () => {
       const result = projects.repair(name);
       const project = projects.describe(name);
@@ -602,7 +636,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:export', (_event, payload) =>
+  handle('projects:export', (_event, payload) =>
     guard(async () => {
       const { name } = payload || {};
       const project = projects.describe(name);
@@ -619,7 +653,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:start', (_event, name) =>
+  handle('projects:start', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       // The server only has what was copied there, so push the folder first.
@@ -633,7 +667,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:stop', (_event, name) =>
+  handle('projects:stop', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       const result = await docker.stop(project);
@@ -642,7 +676,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:restart', (_event, name) =>
+  handle('projects:restart', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       const result = await docker.restart(project);
@@ -651,9 +685,9 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:running', () => guard(async () => ({ ok: true, containers: await docker.runningContainers() })));
+  handle('projects:running', () => guard(async () => ({ ok: true, containers: await docker.runningContainers() })));
 
-  ipcMain.handle('projects:status', (_event, name) =>
+  handle('projects:status', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       const status = await docker.status(project);
@@ -661,7 +695,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:logs', (_event, payload) =>
+  handle('projects:logs', (_event, payload) =>
     guard(async () => {
       const { name, which = 'web', tail = 300 } = payload || {};
       const project = projects.get(name);
@@ -671,7 +705,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:site', (_event, name) =>
+  handle('projects:site', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       const info = await siteInfo(project);
@@ -685,7 +719,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:openSite', (_event, name) =>
+  handle('projects:openSite', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       // Opening a site is an explicit action, so this is where a remote
@@ -733,7 +767,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:sync', (_event, name) =>
+  handle('projects:sync', (_event, name) =>
     guard(async () => {
       const project = projects.get(name);
       const result = await docker.sync(project);
@@ -741,7 +775,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:tunnel', (_event, payload) =>
+  handle('projects:tunnel', (_event, payload) =>
     guard(async () => {
       const { name, action = 'open' } = payload || {};
       const project = projects.get(name);
@@ -750,7 +784,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('odoo:createDatabase', (_event, payload) =>
+  handle('odoo:createDatabase', (_event, payload) =>
     guard(async () => {
       const { name, database, login, password, countryCode, phone, lang, demo, masterPassword } = payload || {};
       const project = projects.get(name);
@@ -792,42 +826,42 @@ function register(mainWindow) {
 
   /* ---------------- remote file manager ---------------- */
 
-  ipcMain.handle('files:list', (_event, payload) =>
+  handle('files:list', (_event, payload) =>
     guard(async () => {
       const { name, path: relative } = payload || {};
       return files.list(projects.get(name), relative || '');
     }),
   );
 
-  ipcMain.handle('files:read', (_event, payload) =>
+  handle('files:read', (_event, payload) =>
     guard(async () => {
       const { name, path: relative } = payload || {};
       return files.read(projects.get(name), relative);
     }),
   );
 
-  ipcMain.handle('files:write', (_event, payload) =>
+  handle('files:write', (_event, payload) =>
     guard(async () => {
       const { name, path: relative, text } = payload || {};
       return files.write(projects.get(name), relative, text);
     }),
   );
 
-  ipcMain.handle('files:tail', (_event, payload) =>
+  handle('files:tail', (_event, payload) =>
     guard(async () => {
       const { name, path: relative, lines } = payload || {};
       return files.tail(projects.get(name), relative, lines);
     }),
   );
 
-  ipcMain.handle('files:delete', (_event, payload) =>
+  handle('files:delete', (_event, payload) =>
     guard(async () => {
       const { name, path: relative } = payload || {};
       return files.remove(projects.get(name), relative);
     }),
   );
 
-  ipcMain.handle('files:upload', (_event, payload) =>
+  handle('files:upload', (_event, payload) =>
     guard(async () => {
       const { name, path: relative } = payload || {};
       const project = projects.get(name);
@@ -842,7 +876,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('hosts:add', (_event, name) =>
+  handle('hosts:add', (_event, name) =>
     guard(async () => {
       const project = projects.describe(name);
       if (project.kind === 'remote') {
@@ -861,7 +895,7 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('projects:openPath', (_event, payload) =>
+  handle('projects:openPath', (_event, payload) =>
     guard(async () => {
       const { name, kind = 'folder' } = payload || {};
       const project = projects.describe(name);
@@ -944,9 +978,9 @@ function register(mainWindow) {
     }),
   );
 
-  ipcMain.handle('shell:openExternal', (_event, url) => guard(() => openExternal(String(url))));
+  handle('shell:openExternal', (_event, url) => guard(() => openExternal(String(url))));
 
-  ipcMain.handle('clipboard:write', (_event, text) => {
+  handle('clipboard:write', (_event, text) => {
     clipboard.writeText(String(text == null ? '' : text));
     return { ok: true };
   });
@@ -955,7 +989,7 @@ function register(mainWindow) {
   // address. Loopback and the virtual switches Docker, WSL, Hyper-V and
   // VirtualBox install answer nobody else on the network, so they sort last and
   // the first real adapter becomes the address the app hands out.
-  ipcMain.handle('net:localAddresses', () => {
+  handle('net:localAddresses', () => {
     const virtualName = /(vethernet|virtual ?box|vmware|hyper-v|wsl|loopback|tap|docker|veth|utun|hamachi|zerotier)/i;
     // Host-only defaults nobody else can reach.
     const hostOnly = /^192\.168\.(56|99)\./;
@@ -980,7 +1014,7 @@ function register(mainWindow) {
     };
   });
 
-  ipcMain.handle('docker:info', () => guard(async () => ({ ok: true, docker: await docker.info() })));
+  handle('docker:info', () => guard(async () => ({ ok: true, docker: await docker.info() })));
 
   return { send };
 }

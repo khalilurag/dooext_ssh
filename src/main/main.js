@@ -2,8 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, screen, shell } = require('electron');
 
+const log = require('./log');
+const windowState = require('./window-state');
+const updates = require('./updates');
 const ipc = require('./ipc');
 const tunnel = require('./tunnel');
 const terminal = require('./terminal');
@@ -12,20 +15,50 @@ const sshSession = require('./lib/ssh-session');
 
 const isDev = !app.isPackaged;
 
+const logger = log.createLogger({
+  fileGetter: () => path.join(app.getPath('userData'), 'logs', 'dooext.log'),
+  mirror: isDev,
+});
+
 let mainWindow = null;
 let ipcRegistered = false;
+let stateStore = null;
+let saveTimer = null;
 
 function iconPath() {
   const candidate = path.join(__dirname, '..', '..', 'build', 'icon.ico');
   return fs.existsSync(candidate) ? candidate : undefined;
 }
 
+function store() {
+  if (!stateStore) stateStore = windowState.createStore(path.join(app.getPath('userData'), 'window-state.json'));
+  return stateStore;
+}
+
+function workAreas() {
+  try {
+    return screen.getAllDisplays().map((display) => display.workArea);
+  } catch {
+    return [];
+  }
+}
+
+/** Bounds as they should be remembered: the normal size even when maximised. */
+function currentBounds(win) {
+  const maximized = win.isMaximized();
+  const bounds = maximized || win.isFullScreen() ? win.getNormalBounds() : win.getBounds();
+  return { ...bounds, maximized };
+}
+
 function createWindow() {
+  const state = store().load(workAreas());
+
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 940,
-    minHeight: 620,
+    width: state.width,
+    height: state.height,
+    ...(Number.isFinite(state.x) ? { x: state.x, y: state.y } : {}),
+    minWidth: windowState.DEFAULTS.minWidth,
+    minHeight: windowState.DEFAULTS.minHeight,
     backgroundColor: '#1d0d38',
     title: 'dooext',
     icon: iconPath(),
@@ -34,9 +67,11 @@ function createWindow() {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
+
+  if (state.maximized) mainWindow.maximize();
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
@@ -44,6 +79,37 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // The window only ever shows the app's own file. A link that would navigate
+  // the pane itself is handed to the browser instead of replacing the UI.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith('file://')) return;
+    event.preventDefault();
+    if (/^https?:/.test(url)) shell.openExternal(url);
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    logger.error('the renderer process went away', details);
+  });
+  mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
+    logger.error('the preload script failed', { preloadPath, error });
+  });
+  mainWindow.on('unresponsive', () => logger.warn('the window stopped answering'));
+
+  const remember = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    store().save(currentBounds(mainWindow));
+  };
+  const rememberSoon = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(remember, 400);
+  };
+  mainWindow.on('resize', rememberSoon);
+  mainWindow.on('move', rememberSoon);
+  mainWindow.on('close', () => {
+    clearTimeout(saveTimer);
+    remember();
   });
 
   if (isDev && process.env.DOOEXT_OPEN_DEVTOOLS === '1') {
@@ -57,6 +123,8 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+
+  updates.init({ logger, window: mainWindow });
 
   if (process.env.DOOEXT_SMOKE === '1') runSmokeCheck(mainWindow);
 }
@@ -114,12 +182,23 @@ function buildMenu() {
           label: 'Projects folder',
           click: () => mainWindow?.webContents.send('menu:focus', 'settings'),
         },
+        {
+          label: 'Check for updates…',
+          click: async () => {
+            const result = await updates.check({ logger, window: mainWindow });
+            if (!result.ok) {
+              logger.warn('update check could not run', result.error || result.status);
+            }
+          },
+        },
         { role: 'about' },
       ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
+
+log.installCrashHandlers(logger);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -132,6 +211,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(() => {
+    logger.info('dooext starting', { version: app.getVersion(), electron: process.versions.electron, dev: isDev });
     buildMenu();
     createWindow();
     app.on('activate', () => {
@@ -146,6 +226,7 @@ if (!app.requestSingleInstanceLock()) {
   // SSH tunnels are children of this process; a stray ssh.exe would keep a port
   // bound and confuse the next start, so they go away with the window.
   app.on('before-quit', () => {
+    logger.info('dooext stopping');
     tunnel.closeAll();
     terminal.closeAll();
     dockerApi.closeAll();
