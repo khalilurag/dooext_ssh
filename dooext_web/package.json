@@ -1,0 +1,17 @@
+{
+  "name": "dooext-web",
+  "version": "0.1.0",
+  "description": "Web UI for the Odoo testing stacks on an Ubuntu server (no SSH, runs on the host).",
+  "private": true,
+  "license": "MIT",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "DOOEXT_WEB_TLS=none DOOEXT_WEB_PORT=8443 node src/server.js",
+    "init": "node tools/adduser.js",
+    "test": "node --test \"test/*.test.js\""
+  }
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>dooext web</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="login" class="login" hidden>
+      <form id="login-form" class="login-card" autocomplete="on">
+        <div class="login-brand">
+          <span class="brand-mark">d</span>
+          <div>
+            <h1>dooext <span>web</span></h1>
+            <p>Odoo test stacks on this server</p>
+          </div>
+        </div>
+        <label class="field">
+          <span>User name</span>
+          <input id="login-user" name="username" type="text" autocomplete="username" required />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary btn-block" type="submit" id="login-submit">Sign in</button>
+        <p class="login-foot">Access is limited to accounts created on this server.</p>
+      </form>
+    </div>
+
+    <div id="app" class="app" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">d</span>
+          <div class="brand-text"><strong>dooext</strong><span>web</span></div>
+        </div>
+        <div id="host-chip" class="host-chip"></div>
+        <div class="topbar-actions">
+          <span id="user-chip" class="user-chip"></span>
+          <button id="sign-out" class="btn btn-ghost" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <div class="shell">
+        <nav class="sidebar" id="nav" aria-label="Sections">
+          <button class="nav-item" type="button" data-view="overview">Overview</button>
+          <button class="nav-item" type="button" data-view="projects">Projects</button>
+          <button class="nav-item" type="button" data-view="files">Files</button>
+          <button class="nav-item" type="button" data-view="console">Console</button>
+          <div class="sidebar-foot" id="sidebar-foot"></div>
+        </nav>
+        <main id="view" class="view" tabindex="-1"></main>
+      </div>
+    </div>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <div id="modal-root"></div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

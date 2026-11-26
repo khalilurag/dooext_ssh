@@ -1,0 +1,25 @@
+{
+  "host": "0.0.0.0",
+  "port": 443,
+  "projectsRoot": "/srv/odoo",
+  "sitePort": 8069,
+  "tls": {
+    "mode": "selfsigned",
+    "certFile": "",
+    "keyFile": "",
+    "hostnames": []
+  },
+  "dataDir": "",
+  "sessionTtlHours": 12,
+  "console": {
+    "enabled": true,
+    "allowSudo": true,
+    "sudoPassword": ""
+  },
+  "limits": {
+    "uploadBytes": 52428800,
+    "textBytes": 1048576,
+    "commandTimeoutMs": 120000
+  },
+  "users": []
+}

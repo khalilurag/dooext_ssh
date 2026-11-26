@@ -1,5 +1,8 @@
 'use strict';
 
+const path = require('path');
+const fs = require('fs');
+
 const ssh = require('./ssh');
 const { parseListing } = require('./lib/system-parse');
 
@@ -151,6 +154,257 @@ async function transfer(server, paths, targetDir, verb) {
 const copy = (server, paths, targetDir) => transfer(server, paths, targetDir, 'cp');
 const move = (server, paths, targetDir) => transfer(server, paths, targetDir, 'mv');
 
+const MAX_STAT_BYTES = 262144; // 256 KiB
+
+async function stat(server, filePath) {
+  const path = cleanPath(filePath);
+  if (!path) return { ok: false, error: 'Use an absolute path on the server.' };
+
+  const result = await ssh.run(server, `stat -c '%s|%A|%U|%G|%Y|%F' -- ${ssh.shellQuote(path)} 2>&1`, { timeoutMs: 30000 });
+  if (result.code !== 0) return { ok: false, error: firstLine(result) || ssh.describeFailure(result) };
+
+  const parts = firstLine(result).split('|');
+  if (parts.length < 6) return { ok: false, error: 'Unexpected stat output.' };
+
+  const [size, mode, owner, group, mtime, fileType] = parts;
+  return {
+    ok: true,
+    path,
+    size: Number(size) || 0,
+    mode,
+    owner,
+    group,
+    mtime: Number(mtime) || null,
+    type: fileType.trim() || 'file',
+  };
+}
+
+async function chmod(server, filePath, mode) {
+  const path = cleanPath(filePath);
+  if (!path) return { ok: false, error: 'Use an absolute path on the server.' };
+  if (!/^[0-7]{3,4}$/.test(String(mode))) return { ok: false, error: 'Use a 3- or 4-digit octal mode, like 0755.' };
+
+  const result = await ssh.run(server, `chmod ${mode} -- ${ssh.shellQuote(path)} 2>&1`, { timeoutMs: 60000 });
+  if (result.code !== 0) return { ok: false, error: firstLine(result) || ssh.describeFailure(result) };
+
+  // Verify the change took effect.
+  const statResult = await stat(server, path);
+  if (!statResult.ok) return statResult;
+  return { ok: true, path, mode: statResult.mode, changed: true };
+}
+
+async function chown(server, filePath, owner, group) {
+  const path = cleanPath(filePath);
+  if (!path) return { ok: false, error: 'Use an absolute path on the server.' };
+  if (!owner && !group) return { ok: false, error: 'Provide an owner, a group, or both.' };
+
+  const args = [];
+  if (owner) args.push(owner);
+  if (group) args.push(`:${group}`);
+  if (!args.length) return { ok: false, error: 'Nothing to change.' };
+
+  const result = await ssh.run(server, `chown ${args.join(' ')} -- ${ssh.shellQuote(path)} 2>&1`, { timeoutMs: 60000 });
+  if (result.code !== 0) return { ok: false, error: firstLine(result) || ssh.describeFailure(result) };
+
+  // Verify the change took effect.
+  const statResult = await stat(server, path);
+  if (!statResult.ok) return statResult;
+  return { ok: true, path, owner: statResult.owner, group: statResult.group, changed: true };
+}
+
+/** How many files and bytes a local file or folder holds, for the status line. */
+function measureLocal(target) {
+  const stat = fs.statSync(target);
+  if (!stat.isDirectory()) return { files: 1, bytes: stat.size, isDir: false };
+  let files = 0;
+  let bytes = 0;
+  for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
+    // A symlinked folder is uploaded as a link, never walked, so a loop cannot
+    // make this hang.
+    if (!entry.isDirectory()) {
+      files += 1;
+      try {
+        bytes += fs.statSync(path.join(target, entry.name)).size;
+      } catch {
+        /* a file that vanished is reported by scp itself */
+      }
+      continue;
+    }
+    try {
+      const inner = measureLocal(path.join(target, entry.name));
+      files += inner.files;
+      bytes += inner.bytes;
+    } catch {
+      /* unreadable children are reported by scp itself */
+    }
+  }
+  return { files, bytes, isDir: true };
+}
+
+/**
+ * Copy local files (or whole folders) into a folder on the server.
+ *
+ * `onProgress` is called with a plain object at every step so the renderer can
+ * show what is in flight: start (how many items, files and bytes), item (which
+ * one is uploading now), item-done (with the bytes moved and the time it took,
+ * which is the only speed figure that is actually measured) and done/error.
+ */
+async function upload(server, dir, localPaths, { onProgress } = {}) {
+  const target = cleanPath(dir);
+  if (!target) return { ok: false, error: 'Open an absolute folder on the server first.' };
+  const sources = (Array.isArray(localPaths) ? localPaths : [localPaths]).filter(Boolean).map(String);
+  if (!sources.length) return { ok: false, error: 'Pick at least one file to upload.' };
+
+  const report = (payload) => {
+    if (typeof onProgress !== 'function') return;
+    try {
+      onProgress(payload);
+    } catch {
+      // A broken progress listener must never abort a transfer.
+    }
+  };
+
+  // Measure everything first: the renderer can then say "3 of 7" from the very
+  // first event instead of guessing.
+  const plan = [];
+  let bytesTotal = 0;
+  let filesTotal = 0;
+  for (const local of sources) {
+    let info;
+    try {
+      info = measureLocal(local);
+    } catch {
+      return { ok: false, error: `Cannot read ${local}.`, uploaded: [], dir: target };
+    }
+    plan.push({ local, name: path.basename(local), ...info });
+    bytesTotal += info.bytes;
+    filesTotal += info.files;
+  }
+
+  // The destination has to exist before scp can put anything in it.
+  const made = await ssh.run(server, `mkdir -p -- ${ssh.shellQuote(target)}`, { timeoutMs: 30000 });
+  if (made.code !== 0) {
+    const error = firstLine(made) || ssh.describeFailure(made);
+    report({ phase: 'error', dir: target, error, uploaded: [] });
+    return { ok: false, error, dir: target };
+  }
+
+  report({
+    phase: 'start',
+    dir: target,
+    total: plan.length,
+    files: filesTotal,
+    bytesTotal,
+    names: plan.map((item) => item.name),
+  });
+
+  const uploaded = [];
+  let bytesDone = 0;
+  for (let index = 0; index < plan.length; index += 1) {
+    const item = plan[index];
+    report({
+      phase: 'item',
+      dir: target,
+      index: index + 1,
+      total: plan.length,
+      name: item.name,
+      files: item.files,
+      bytes: item.bytes,
+      bytesDone,
+      bytesTotal,
+    });
+
+    const startedAt = Date.now();
+    // One scp per item keeps a failure attributable to a single file.
+    const result = await ssh.upload(server, item.local, target, { recursive: item.isDir, timeoutMs: 1800000 });
+    if (result.code !== 0) {
+      const error = ssh.describeFailure(result);
+      report({
+        phase: 'error',
+        dir: target,
+        index: index + 1,
+        total: plan.length,
+        name: item.name,
+        error,
+        uploaded,
+        bytesDone,
+      });
+      return { ok: false, error, uploaded, dir: target, failed: item.name };
+    }
+
+    bytesDone += item.bytes;
+    uploaded.push(item.name);
+    report({
+      phase: 'item-done',
+      dir: target,
+      index: index + 1,
+      total: plan.length,
+      name: item.name,
+      files: item.files,
+      bytes: item.bytes,
+      bytesDone,
+      bytesTotal,
+      elapsed: Date.now() - startedAt,
+      uploaded: uploaded.slice(),
+    });
+  }
+
+  report({ phase: 'done', dir: target, total: plan.length, files: filesTotal, uploaded, bytesDone, bytesTotal });
+  return { ok: true, uploaded, dir: target, bytesTotal, files: filesTotal };
+}
+
+async function downloadFile(server, filePath, localPath) {
+  const path = cleanPath(filePath);
+  if (!path) return { ok: false, error: 'Use an absolute path on the server.' };
+  if (!localPath) return { ok: false, error: 'Pick a local save location.' };
+
+  const result = await ssh.run(server, `head -c 512 -- ${ssh.shellQuote(path)} 2>&1 | head -1`, { timeoutMs: 30000 });
+  if (result.code !== 0) return { ok: false, error: firstLine(result) || ssh.describeFailure(result) };
+
+  const downloadResult = await ssh.download(server, path, localPath, { timeoutMs: 600000 });
+  if (downloadResult.code !== 0) return { ok: false, error: ssh.describeFailure(downloadResult) };
+
+  return { ok: true, path, localPath, size: Number(firstLine(downloadResult.stdout || '')) || 0 };
+}
+
+async function compress(server, paths, archivePath) {
+  const sources = (Array.isArray(paths) ? paths : [paths]).map(cleanPath);
+  const target = cleanPath(archivePath);
+  if (!sources.length || sources.some((p) => !p)) return { ok: false, error: 'Pick entries to compress first.' };
+  if (!target) return { ok: false, error: 'Pick an archive path first.' };
+  if (!target.endsWith('.tar.gz') && !target.endsWith('.tgz')) return { ok: false, error: 'Use a .tar.gz or .tgz archive name.' };
+
+  const parent = parentOf(target);
+  if (!parent) return { ok: false, error: 'The archive path is not valid.' };
+
+  // Ensure the parent directory exists.
+  const mkdirResult = await ssh.run(server, `mkdir -p -- ${ssh.shellQuote(parent)}`, { timeoutMs: 30000 });
+  if (mkdirResult.code !== 0) return { ok: false, error: firstLine(mkdirResult) || ssh.describeFailure(mkdirResult) };
+
+  const command = `tar -czf ${ssh.shellQuote(target)} -- ${sources.map((p) => ssh.shellQuote(p)).join(' ')} 2>&1`;
+  const result = await ssh.run(server, command, { timeoutMs: 600000 });
+  if (result.code !== 0) return { ok: false, error: firstLine(result) || ssh.describeFailure(result) };
+
+  return { ok: true, archive: target, count: sources.length };
+}
+
+async function extract(server, archivePath, targetDir) {
+  const archive = cleanPath(archivePath);
+  const dest = cleanPath(targetDir);
+  if (!archive) return { ok: false, error: 'Pick an archive to extract first.' };
+  if (!dest) return { ok: false, error: 'Pick a destination folder first.' };
+
+  // Ensure the destination directory exists.
+  const mkdirResult = await ssh.run(server, `mkdir -p -- ${ssh.shellQuote(dest)}`, { timeoutMs: 30000 });
+  if (mkdirResult.code !== 0) return { ok: false, error: firstLine(mkdirResult) || ssh.describeFailure(mkdirResult) };
+
+  const command = `tar -xzf ${ssh.shellQuote(archive)} -C ${ssh.shellQuote(dest)} 2>&1`;
+  const result = await ssh.run(server, command, { timeoutMs: 600000 });
+  if (result.code !== 0) return { ok: false, error: firstLine(result) || ssh.describeFailure(result) };
+
+  return { ok: true, archive, extractedTo: dest };
+}
+
 module.exports = {
   MAX_PATH,
   PROTECTED,
@@ -163,4 +417,11 @@ module.exports = {
   remove,
   copy,
   move,
+  stat,
+  chmod,
+  chown,
+  upload,
+  downloadFile,
+  compress,
+  extract,
 };

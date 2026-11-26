@@ -14,6 +14,15 @@ semantic versioning once releases are cut.
   it observed; the account panel judges the reloaded list instead of trusting a reply. Covered
   by 8 regression tests in `test/accounts.test.js`.
 
+### Fixed — terminal clipboard
+
+- **Copy and paste work in the server Terminal tab.** xterm keeps its selection outside the
+  DOM, so the browser's own Ctrl+C turned into a `^C` on the shell and Ctrl+V never delivered
+  anything. The terminal now handles the shortcuts itself: Ctrl+Shift+C (or Ctrl+C with a
+  selection) copies, Ctrl+V / Ctrl+Shift+V / Shift+Insert pastes, and a bare Ctrl+C still
+  sends SIGINT. Clipboard access goes through a new `clipboard:read` IPC channel; the
+  terminal bar lists the shortcuts.
+
 ### Changed — Phase 1 (architecture)
 
 - Renderer split into `lib/`, `components/`, `panels/`, `views/` and `actions/`.
@@ -38,7 +47,9 @@ semantic versioning once releases are cut.
 - Reusable data grid: sortable columns with `aria-sort`, sticky head, density toggle, kebab
   secondary actions, one primary action per row, row click/Enter opens the drawer.
 - Skeleton loaders and stale-under-refresh rendering.
-- Per-tab job strip with the exact (redacted) command, status and duration.
+- The per-tab job strip was removed: it printed the read's command and then `Done 197 ms`,
+  which read as noise above the content. Busy state still shows on the Refresh button and in
+  the `is-refreshing` veil; the main process still emits `server:job`, but nothing draws it.
 - Sidebar status dot and latency per server, refreshed every 60 seconds.
 
 ### Added — Phase 4 (accessibility)
@@ -76,17 +87,20 @@ semantic versioning once releases are cut.
 - Sudo passwords remain encrypted with Electron `safeStorage` (DPAPI); the renderer only ever
   sees whether one is saved.
 
-### Changed — one navigation column (Phase 6)
+### Changed — navigation column and section column (Phase 6)
 
-- The 14 server sections left the pane and now sit **in the single collapsible nav column**,
-  indented under the open server's own row and grouped under the five small-caps headings.
-  There is one nav surface: `renderServerMain()` draws the header and the body only, and
-  `.server-layout` / `.server-side` / `.side-tab` are gone from both markup and CSS.
-- Collapsing the column is remembered (`dooext.sidebar`, `lib/sidebar.js`), `aria-expanded`
-  follows the button, and the section rows fold away while the rail marks, latency dot and
-  status chip stay. Server rows and section rows are one roving-tabindex scope, so arrows walk
-  the whole column and there is still exactly one tab stop; `selectServerTab()` switches a
-  section without re-reading the column.
+- The nav column is one surface and lists **servers only**: applications, then every server as
+  a row with its latency dot and status chip. The open server's 14 sections sit in **their own
+  column at the left of the pane** (`.server-layout` → `.server-side`, grouped under the five
+  small-caps headings), so opening a server no longer reshuffles the rail.
+- They were briefly folded under the server row during this pass; that nested layout is gone
+  again, deliberately, at the user's request.
+- Collapsing the column is remembered (`dooext.sidebar`, `lib/sidebar.js`) and `aria-expanded`
+  follows the button while the rail keeps its marks, latency dot and status chip. The section
+  column is its own roving-tabindex scope (one tab stop, arrows walk the 14 rows) and marks the
+  open row with `aria-current`; `selectServerTab()` repaints the pane and leaves the rail alone.
+- Below 1100 px the section column turns back into a wrap of rows above the content instead of
+  squeezing the pane.
 
 ### Added — resizable grid columns
 

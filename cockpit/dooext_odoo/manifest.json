@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "name": "dooext_odoo",
+    "menu": {
+        "odoo": {
+            "label": "Odoo",
+            "path": "index.html",
+            "order": 121,
+            "keywords": [
+                {
+                    "matches": ["odoo", "erp", "database", "dooext", "stack"]
+                }
+            ]
+        }
+    }
+}

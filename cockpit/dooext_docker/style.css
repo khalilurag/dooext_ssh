@@ -1,0 +1,274 @@
+:root {
+    --fg: #151515;
+    --fg-dim: #5c6470;
+    --bg: #f7f7f9;
+    --card: #ffffff;
+    --line: #dfe1e6;
+    --accent: #2496ed;
+    --danger: #b3261e;
+    --ok: #1b7a3d;
+}
+
+/* .panel sets display: flex, which would otherwise beat the browser's [hidden] rule. */
+[hidden] {
+    display: none !important;
+}
+
+body {
+    margin: 0;
+    padding: 18px 22px 40px;
+    font: 14px/1.5 "Red Hat Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+}
+
+h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+}
+
+h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.hd {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.hd-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.sub {
+    margin: 2px 0 0;
+    color: var(--fg-dim);
+  font-size: 13px;
+}
+
+.stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 16px 0 6px;
+}
+
+.stat {
+    min-width: 96px;
+    padding: 8px 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+
+.stat b {
+    display: block;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.stat span {
+    color: var(--fg-dim);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 18px 0 12px;
+    border-bottom: 1px solid var(--line);
+}
+
+.tab {
+    padding: 7px 14px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    background: transparent;
+    color: var(--fg-dim);
+    font: inherit;
+    cursor: pointer;
+}
+
+.tab:hover {
+    color: var(--fg);
+}
+
+.tab.active {
+    color: var(--fg);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+}
+
+.btn {
+    padding: 4px 11px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.btn.danger:hover {
+    border-color: var(--danger);
+    color: var(--danger);
+}
+
+.btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.chip {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.chip.up {
+    color: var(--ok);
+    border-color: #b6e0c3;
+    background: #f1faf3;
+}
+
+.chip.off {
+    color: var(--fg-dim);
+}
+
+.chip.warn {
+    color: #8a5300;
+    border-color: #f0d9ad;
+    background: #fdf6e7;
+}
+
+.chip.df {
+    color: var(--fg-dim);
+}
+
+.table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--card);
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+th,
+td {
+    padding: 8px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    white-space: nowrap;
+}
+
+th {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+tbody tr:hover td {
+    background: #f3f7fd;
+}
+
+td.empty {
+    color: var(--fg-dim);
+    text-align: center;
+    padding: 22px;
+    white-space: normal;
+}
+
+.row-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.cn {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.cn-stats {
+    color: var(--fg-dim);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.msg {
+    margin: 0 0 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--card);
+}
+
+.msg.err {
+    border-color: #f2c6c2;
+    background: #fdf2f1;
+    color: var(--danger);
+}
+
+.panel {
+    position: fixed;
+    inset: 8% 6% auto 6%;
+    max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 18px 40px rgba(15, 20, 30, 0.25);
+    z-index: 10;
+}
+
+.panel header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+}
+
+.panel pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow: auto;
+    font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+}

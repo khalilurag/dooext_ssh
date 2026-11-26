@@ -22,7 +22,7 @@ const colWidth = (win, name) =>
     return col ? Math.round(col.getBoundingClientRect().width) : 0;
   }, name);
 
-test.describe('a server in the single nav column', () => {
+test.describe('an open server', () => {
   test.skip(Boolean(NO_SERVER), NO_SERVER);
 
   let app;
@@ -30,7 +30,7 @@ test.describe('a server in the single nav column', () => {
 
   const openServer = async () => {
     await win.locator('#server-list .project-item', { hasText: LABEL }).first().click();
-    await win.waitForSelector('#server-list [data-stab="users"]', { timeout: 30000 });
+    await win.waitForSelector('.server-side [data-stab="users"]', { timeout: 30000 });
   };
 
   test.beforeAll(async () => {
@@ -44,18 +44,22 @@ test.describe('a server in the single nav column', () => {
     await app.close();
   });
 
-  test('the server and its sections share one column, with no second nav', async () => {
-    await expect(win.locator('.server-side')).toHaveCount(0);
-    const sections = win.locator('#server-list .server-sections [data-stab]');
-    await expect(sections.first()).toBeVisible();
-    // The section list starts with Overview and includes the tabs people use.
-    await expect(win.locator('#server-list [data-stab="overview"]')).toHaveCount(1);
-    await expect(win.locator('#server-list [data-stab="terminal"]')).toHaveCount(1);
+  test('the sections get their own column left of the pane, not the rail', async () => {
+    const side = win.locator('.server-layout > .server-side');
+    await expect(side).toBeVisible();
+    // The rail holds servers only; no section row belongs to it.
+    await expect(win.locator('#server-list [data-stab]')).toHaveCount(0);
+    await expect(side.locator('[data-stab="overview"]')).toHaveCount(1);
+    await expect(side.locator('[data-stab="terminal"]')).toHaveCount(1);
+    // ...and it really is to the left of the content it drives.
+    const sideBox = await side.boundingBox();
+    const paneBox = await win.locator('#server-body').boundingBox();
+    expect(sideBox.x + sideBox.width).toBeLessThanOrEqual(paneBox.x + 1);
     await expect(win.locator('#server-list .server-ping').first()).toBeVisible();
   });
 
   test('resizes the account column and keeps the width across a reload', async () => {
-    await win.locator('#server-list [data-stab="users"]').click();
+    await win.locator('.server-side [data-stab="users"]').click();
     await expect(win.locator('#users-table')).toBeVisible({ timeout: 45000 });
 
     const handle = win.locator('#users-table .col-resize[data-col="name"]');
@@ -77,7 +81,7 @@ test.describe('a server in the single nav column', () => {
     await win.reload();
     await win.waitForSelector('#main .header h2', { timeout: 30000 });
     await openServer();
-    await win.locator('#server-list [data-stab="users"]').click();
+    await win.locator('.server-side [data-stab="users"]').click();
     await expect(win.locator('#users-table')).toBeVisible({ timeout: 45000 });
 
     const stored = await win.evaluate(() => document.querySelector('#users-table col[data-col="name"]').style.width);

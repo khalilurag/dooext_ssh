@@ -18,7 +18,7 @@ import { registerGridActions } from './actions/grid.js';
 import { consoleBody } from './views/console.js';
 import { createDrawer } from './panels/drawer.js';
 import { mountPalette } from './components/palette.js';
-import { duration, ago } from './lib/format.js';
+import { ago } from './lib/format.js';
 // The theme is applied from the token sheet, before anything is painted.
 import { initTheme, applyTheme } from './lib/theme.js';
 import { readCollapsed, saveCollapsed } from './lib/sidebar.js';
@@ -50,11 +50,8 @@ const state = {
   serverReadAt: {},
   serverAuto: new Set(),
   serverTicker: null,
-  // The last `true` each server answered, for the sidebar dot and latency, and
-  // the commands this window has sent, for the job strip.
+  // The last `true` each server answered, for the sidebar dot and latency.
   serverPing: {},
-  jobs: [],
-  jobTab: null,
   // The horizontal third level inside a tab: which strip is showing. Kept for
   // the life of the window, so leaving a tab and coming back lands where you left.
   subnav: { docker: 'containers', network: 'firewall', backups: 'databases', storage: 'filesystems' },
@@ -118,7 +115,8 @@ const state = {
   files: { root: '', path: '', entries: null, error: null, loading: false, viewer: null },
   progress: null,
   busy: new Set(),
-  // The single nav column folds to an icon rail; the choice is remembered.
+  // The single nav column can hide its labels and show an icon rail instead;
+  // the choice is remembered.
   sidebarCollapsed: readCollapsed(),
 };
 
@@ -136,7 +134,25 @@ const els = {
   newProject: document.getElementById('new-project'),
   settings: document.getElementById('settings-btn'),
   openRoot: document.getElementById('open-root'),
+  brandMark: document.getElementById('brand-mark'),
 };
+
+// The app logo lives in the sidebar brand row. It is wired once at boot because
+// the sidebar markup is static HTML, not repainted.
+function wireBrandMark() {
+  if (!els.brandMark) return;
+  els.brandMark.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    api.minimizeMaximize().catch((error) => toast(error?.message || 'Could not change the window state.', 'bad'));
+  });
+  els.brandMark.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.stopPropagation();
+    api.minimizeMaximize().catch((error) => toast(error?.message || 'Could not change the window state.', 'bad'));
+  });
+}
 
 /* ---------------- feedback ---------------- */
 
@@ -162,13 +178,15 @@ const serverApp = {
 registerNavigationActions(serverApp);
 registerGridActions(serverApp);
 
-/** The one nav column folds to a rail: the marks stay, the names go, the tooltips keep them findable. */
+/**
+ * The one nav column can hide its labels and show an icon rail instead: the
+ * marks stay, the names go, and the tooltips keep them findable. */
 function applySidebar() {
   const collapsed = Boolean(state.sidebarCollapsed);
-  els.app.classList.toggle('collapsed', collapsed);
+  els.app.classList.toggle('short', collapsed);
   els.sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
   els.sidebarToggle.innerHTML = icon(collapsed ? 'chevron-right' : 'chevron-left', { size: 14 });
-  els.sidebarToggle.title = collapsed ? 'Expand the sidebar' : 'Collapse the sidebar';
+  els.sidebarToggle.title = collapsed ? 'Show the sidebar labels and text' : 'Hide the sidebar labels and text';
   els.sidebarToggle.setAttribute('aria-label', els.sidebarToggle.title);
   saveCollapsed(collapsed);
 }
@@ -193,45 +211,6 @@ function modal(spec) {
 
 function closeModal() {
   drawer.close();
-}
-
-/* ---------------- job strip ---------------- */
-
-/**
- * What the server is being asked right now, in the exact words sent to it.
- * A command that carries a secret arrives already redacted from the main
- * process, so this strip is safe to show and safe to screenshot.
- */
-function renderJobStrip() {
-  const node = document.getElementById('job-strip');
-  if (!node) return;
-  const job = state.jobs.find((entry) => entry.tab === state.serverTab);
-  if (!job) {
-    node.hidden = true;
-    node.innerHTML = '';
-    return;
-  }
-  const running = !job.endedAt;
-  node.hidden = false;
-  node.innerHTML = `<span class="job-state ${running ? 'running' : job.code === 0 ? 'ok' : 'bad'}">${
-    running ? '<span class="spinner"></span> Running' : job.code === 0 ? 'Done' : 'Failed'
-  }</span>
-    <code class="job-command" title="${esc(job.command)}">${esc(job.command)}</code>
-    <span class="job-time">${running ? '…' : duration(job.endedAt - job.startedAt)}</span>`;
-}
-
-function recordJob(job) {
-  const tab = state.jobTab || state.serverTab;
-  if (job.phase === 'start') {
-    state.jobs.unshift({ ...job, tab });
-    if (state.jobs.length > 20) state.jobs.pop();
-  } else {
-    const running = state.jobs.find(
-      (entry) => !entry.endedAt && entry.command === job.command && entry.startedAt === job.startedAt,
-    );
-    if (running) Object.assign(running, { endedAt: job.endedAt, code: job.code });
-  }
-  renderJobStrip();
 }
 
 /* ---------------- command palette ---------------- */
@@ -1611,40 +1590,11 @@ function renderServers() {
       !ping ? 'Not checked yet' : ping.ok ? `Answers in ${ping.ms} milliseconds` : 'Not reachable'
     }"></span><span class="badge">ssh</span>`;
     button.addEventListener('click', () => selectServer(server.id));
-    // One column holds every nav row: the server is a row, and its sections
-    // sit indented under it while it is the one on screen.
-    const group = document.createElement('div');
-    group.className = 'server-group';
-    group.append(button);
-    if (active) group.append(serverSections());
-    els.serverList.append(group);
+    // The rail lists servers and nothing else: the open server's sections get
+    // their own column beside the pane, so every server row keeps the same
+    // height whether it is open or not.
+    els.serverList.append(button);
   });
-}
-
-/** The open server's sections, in the same column as every other nav row. */
-function serverSections() {
-  const list = document.createElement('div');
-  list.className = 'server-sections';
-  list.setAttribute('role', 'group');
-  list.setAttribute('aria-label', 'Sections of this server');
-  SERVER_TAB_GROUPS.forEach((group) => {
-    const caption = document.createElement('p');
-    caption.className = 'server-sub-label';
-    caption.textContent = group.label;
-    list.append(caption);
-    group.tabs.forEach((id) => {
-      const label = SERVER_TAB_LABELS[id] || id.charAt(0).toUpperCase() + id.slice(1);
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = `server-tab${state.serverTab === id ? ' active' : ''}`;
-      button.dataset.stab = id;
-      button.title = label;
-      button.textContent = label;
-      if (state.serverTab === id) button.setAttribute('aria-current', 'page');
-      list.append(button);
-    });
-  });
-  return list;
 }
 
 /**
@@ -1813,7 +1763,6 @@ async function loadServerTab() {
     return;
   }
   state.serverBusy.add(key);
-  state.jobTab = tab;
   delete state.serverData[`${tab}:error`];
   renderMain();
 
@@ -1887,8 +1836,8 @@ async function loadServerTab() {
 }
 
 /**
- * Switch the open server's section. The section rows live in the single nav
- * column now, so this repaints the column as well as the pane.
+ * Switch the open server's section. The rows live in the pane's own left
+ * column, so only the pane has to be repainted.
  */
 function selectServerTab(id) {
   if (!id) return;
@@ -1896,7 +1845,6 @@ function selectServerTab(id) {
   state.serverTab = id;
   // A follow loop belongs to the tab that started it, never to the next one.
   stopJournalFollow();
-  renderServers();
   renderMain();
   loadServerTab();
 }
@@ -1938,13 +1886,25 @@ function renderServerMain() {
       <button class="btn" data-sact="close">Close</button>
     </div>
 
-    <div class="job-strip" id="job-strip" hidden></div>
-
-    <div class="server-pane${pending && state.serverData[tab] ? ' is-refreshing' : ''}" id="server-body">${renderServerBody(server, tab)}</div>`,
+    <div class="server-layout">
+      <nav class="server-side" aria-label="Sections of this server">
+        ${SERVER_TAB_GROUPS.map(
+          (group) => `<p class="side-group">${esc(group.label)}</p>${group.tabs
+            .map((id) => {
+              const label = SERVER_TAB_LABELS[id] || id.charAt(0).toUpperCase() + id.slice(1);
+              return `<button class="side-tab${tab === id ? ' active' : ''}" data-stab="${id}" type="button" title="${esc(label)}"${
+                tab === id ? ' aria-current="page"' : ''
+              }>${esc(label)}</button>`;
+            })
+            .join('')}`,
+        ).join('')}
+      </nav>
+      <div class="server-pane${pending && state.serverData[tab] ? ' is-refreshing' : ''}" id="server-body">${renderServerBody(server, tab)}</div>
+    </div>`,
   );
 
   wireServerInputs();
-  renderJobStrip();
+  wireRovingNav(els.main.querySelector('.server-side'));
 }
 
 function renderServerBody(server, tab) {
@@ -4151,11 +4111,30 @@ function meterClass(percent) {
 function serverTerminalBody(server) {
   return `
     <div class="logs-bar">
-      <span class="busy">A login shell on ${esc(server.host)} as ${esc(server.user)}, over its own SSH channel. Leaving this tab closes it.</span>
+      <span class="busy">A login shell on ${esc(server.host)} as ${esc(server.user)}, over its own SSH channel. Copy with Ctrl+Shift+C, paste with Ctrl+V. Leaving this tab closes it.</span>
       <span class="spacer"></span>
       <button class="btn" data-sact="terminal-reset">Restart shell</button>
     </div>
     <div class="terminal-host" id="terminal-host"></div>`;
+}
+
+// xterm keeps its selection outside the DOM, so the browser's own Ctrl+C and
+// Ctrl+V never touch it: the shell received ^C instead and pasting did nothing.
+// Both shortcuts are handled here, against the app's own clipboard bridge.
+async function copyTerminalSelection() {
+  const term = state.terminal.term;
+  if (!term || !term.hasSelection()) return;
+  const text = term.getSelection();
+  if (!text) return;
+  await api.copy(text).catch(() => {});
+  term.clearSelection();
+}
+
+async function pasteTerminalClipboard() {
+  const result = await api.readClipboard().catch(() => null);
+  const text = result && result.ok ? result.text : '';
+  if (!text) return;
+  if (state.terminal.term) state.terminal.term.paste(text);
 }
 
 function ensureTerminalSubscriptions() {
@@ -4203,6 +4182,27 @@ async function mountTerminal(server) {
       const sessionId = state.terminal.sessionId;
       if (sessionId) api.serverTerminalResize(sessionId, cols, rows);
     });
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown') return true;
+      const key = event.key.toLowerCase();
+      const mod = event.ctrlKey || event.metaKey;
+      // Copy: Ctrl+Shift+C, or Ctrl+C when something is selected. A bare Ctrl+C
+      // in a shell must still reach the server as SIGINT.
+      if ((event.shiftKey && mod && key === 'c') || (mod && key === 'c' && state.terminal.term && state.terminal.term.hasSelection())) {
+        copyTerminalSelection();
+        return false;
+      }
+      if (mod && key === 'insert') {
+        copyTerminalSelection();
+        return false;
+      }
+      // Paste: Ctrl+V, Ctrl+Shift+V, Shift+Insert.
+      if ((mod && key === 'v') || (event.shiftKey && key === 'insert')) {
+        pasteTerminalClipboard();
+        return false;
+      }
+      return true;
+    });
     fit.fit();
   } else {
     // A re-render replaces the tab body: re-attach the live terminal instead of
@@ -4249,89 +4249,1201 @@ function absolutePath(dir, name) {
 }
 
 async function loadServerFiles(server) {
-  const files = state.serverFiles;
-  const leftPath = files.left.path || `/home/${server.user || ''}`;
-  const rightPath = files.right.path || '/';
-  files.loading = true;
+  const f = state.fmgr;
+  // Bookmarks belong to the connection, not to the window.
+  f.bookmarks = fmgrBookmarksFor(server.id);
+  const leftPath = f.left.path || `/home/${server.user || ''}`;
+  const rightPath = f.right.path || '/';
+  f.loading = true;
   if (state.server && state.serverTab === 'files') renderMain();
 
   const [left, right] = await Promise.all([api.serverFiles(server.id, leftPath), api.serverFiles(server.id, rightPath)]);
-  state.serverFiles.loading = false;
-  state.serverFiles.left = left.ok
-    ? { ...left, selected: [] }
-    : { path: leftPath, parent: null, entries: [], selected: [], error: left.error || 'That folder could not be read.' };
-  state.serverFiles.right = right.ok
-    ? { ...right, selected: [] }
-    : { path: rightPath, parent: null, entries: [], selected: [], error: right.error || 'That folder could not be read.' };
+  f.loading = false;
+  f.left = left.ok
+    ? { path: left.path, parent: left.parent, entries: left.entries || [], selected: [], backStack: [], forwardStack: [], error: null }
+    : { path: leftPath, parent: null, entries: [], selected: [], backStack: [], forwardStack: [], error: left.error || 'That folder could not be read.' };
+  f.right = right.ok
+    ? { path: right.path, parent: right.parent, entries: right.entries || [], selected: [], backStack: [], forwardStack: [], error: null }
+    : { path: rightPath, parent: null, entries: [], selected: [], backStack: [], forwardStack: [], error: right.error || 'That folder could not be read.' };
+  f.contextTarget = null;
+  f.propsOpen = false;
+  f.editorOpen = false;
+  f.previewOpen = false;
   if (state.server && state.serverTab === 'files') renderMain();
 }
 
-async function openServerPane(server, side, path) {
+async function openServerPane(server, side, path, pushHistory = true) {
   if (!path) return;
+  const pane = fmgrPane(side);
+  if (pushHistory && pane.path) {
+    pane.backStack = pane.backStack.concat(pane.forwardStack || []);
+    pane.forwardStack = [];
+    pane.backStack.push(pane.path);
+    if (pane.backStack.length > 50) pane.backStack.shift();
+  }
   const result = await api.serverFiles(server.id, path);
-  if (!result.ok) return toast(result.error || 'That folder could not be read.', 'bad');
-  state.serverFiles[side] = { ...result, selected: [], error: null };
+  if (!result.ok) {
+    fmgrPane(side).error = result.error || 'That folder could not be read.';
+    fmgrPane(side).entries = [];
+    if (state.server && state.serverTab === 'files') renderMain();
+    return toast(result.error || 'That folder could not be read.', 'bad');
+  }
+  fmgrPane(side).path = result.path;
+  fmgrPane(side).parent = result.parent;
+  fmgrPane(side).entries = result.entries || [];
+  fmgrPane(side).selected = [];
+  fmgrPane(side).error = null;
+  fmgrRememberPath(result.path);
+  state.fmgr.pathEdit = null;
+  state.fmgr.anchor = null;
   if (state.server && state.serverTab === 'files') renderMain();
   return undefined;
 }
 
-function filesPane(side) {
-  const pane = state.serverFiles[side];
-  const count = pane.selected.length;
-  const arrow = side === 'left' ? '→' : '←';
+/* ---------------- file manager state ---------------- */
 
-  const rows = pane.entries
-    .map((entry) => {
-      const selected = pane.selected.includes(entry.name);
-      const name =
-        entry.kind === 'dir'
-          ? `<button class="btn" data-sact="files-enter" data-pane="${side}" data-name="${esc(entry.name)}">${esc(entry.name)}/</button>`
-          : `<span class="mono">${esc(entry.name)}</span>`;
-      const target = entry.kind === 'link' && entry.target ? `<span class="row-note">→ ${esc(entry.target)}</span>` : '';
-      return `
-        <tr class="${selected ? 'selected' : ''}">
-          <td><input type="checkbox" data-sact="files-select" data-pane="${side}" data-name="${esc(entry.name)}"${selected ? ' checked' : ''} /></td>
-          <td>${name}${target}<span class="row-note">${esc(entry.modified)}</span></td>
-          <td class="mono">${entry.kind === 'dir' ? '—' : humanBytes(entry.size)}</td>
-        </tr>`;
-    })
-    .join('');
+// Each pane keeps its own navigation stack and view options.
+function freshPaneState(path) {
+  return {
+    path: path || null,
+    parent: null,
+    entries: [],
+    selected: [],
+    error: null,
+    backStack: [],
+    forwardStack: [],
+  };
+}
+
+state.fmgr = {
+  left: freshPaneState(null),
+  right: freshPaneState(null),
+  loading: false,
+  error: null,
+  activePane: 'left',
+  hiddenFiles: false,
+  sortBy: 'name',
+  sortDir: 'asc',
+  filter: '',
+  singlePane: true,
+  contextTarget: null,
+  contextPath: null,
+  propsOpen: false,
+  propsEntry: null,
+  editorOpen: false,
+  editor: null,
+  previewOpen: false,
+  preview: null,
+  transfers: [],
+  transfersOpen: false,
+  // The row an in-flight upload is reporting into, so a second upload cannot
+  // overwrite the first one's progress.
+  uploadId: null,
+  recent: [],
+  bookmarks: [],
+  pathEdit: null,
+  anchor: null,
+};
+
+/* ---------------- file manager helpers ---------------- */
+
+function fmgrPane(side) {
+  return state.fmgr[side];
+}
+
+function fmgrActivePane() {
+  return fmgrPane(state.fmgr.activePane);
+}
+
+function fmgrOtherPane(side) {
+  return state.fmgr[side === 'left' ? 'right' : 'left'];
+}
+
+function fmgrSortedEntries(entries, hidden, sortBy, sortDir) {
+  let filtered = entries.filter((e) => hidden || !e.name.startsWith('.'));
+  const dirs = filtered.filter((e) => e.kind === 'dir');
+  const files = filtered.filter((e) => e.kind !== 'dir');
+  const nameCmp = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  const sizeCmp = (a, b) => (a.size || 0) - (b.size || 0);
+  const dateCmp = (a, b) => (a.modified || '').localeCompare(b.modified || '');
+  const cmp = { name: nameCmp, size: sizeCmp, date: dateCmp }[sortBy] || nameCmp;
+  const dir = sortDir === 'desc' ? -1 : 1;
+  dirs.sort((a, b) => cmp(a, b) * dir);
+  files.sort((a, b) => cmp(a, b) * dir);
+  return dirs.concat(files);
+}
+
+function fmgrBreadcrumbs(path) {
+  if (!path) return [];
+  const parts = path.split('/').filter(Boolean);
+  const crumbs = [{ label: '/', path: '/' }];
+  let acc = '';
+  for (const part of parts) {
+    acc = acc ? `${acc}/${part}` : `/${part}`;
+    crumbs.push({ label: part, path: acc });
+  }
+  return crumbs;
+}
+
+function fmgrEntryIcon(entry) {
+  if (entry.kind === 'dir') return icon('folder', { size: 14 });
+  if (entry.kind === 'link') return icon('external', { size: 14 });
+  const ext = (entry.name || '').split('.').pop() || '';
+  if (['json', 'yaml', 'yml', 'md', 'txt', 'log', 'cfg', 'conf', 'ini', 'env', 'sh', 'bash', 'py', 'js', 'ts', 'html', 'css', 'xml', 'toml', 'editorconfig'].includes(ext)) return icon('terminal', { size: 14 });
+  return icon('file', { size: 14, className: 'icon' });
+}
+
+function fmgrTreeIcon(entry) {
+  if (entry.kind === 'dir') return 'folder';
+  if (entry.kind === 'link') return 'link';
+  return 'file';
+}
+
+function fmgrOctalFromMode(mode) {
+  if (!mode || mode.length < 9) return '—';
+  const who = ['0', '4', '2', '1'];
+  let out = '';
+  for (let i = 0; i < 3; i++) {
+    let bits = 0;
+    if (mode[1 + i * 3] !== '-') bits += 4;
+    if (mode[2 + i * 3] !== '-') bits += 2;
+    if (mode[3 + i * 3] !== '-') bits += 1;
+    out += bits;
+  }
+  return '0' + out;
+}
+
+function fmgrHumanSize(size) {
+  if (size == null || !Number.isFinite(size) || size === 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.min(3, Math.floor(Math.log(size) / Math.log(1024)));
+  const val = size / Math.pow(1024, i);
+  return `${i === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
+}
+
+/* ---------------- file manager rendering ---------------- */
+
+/* ---------------- file manager: bookmarks + recent ---------------- */
+
+const FMGR_BOOKMARKS_KEY = 'dooext.fmgr.bookmarks';
+
+function fmgrBookmarkStore() {
+  try {
+    const raw = window.localStorage.getItem(FMGR_BOOKMARKS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function fmgrBookmarksFor(serverId) {
+  const list = fmgrBookmarkStore()[String(serverId)];
+  return Array.isArray(list) ? list.filter((entry) => typeof entry === 'string').slice(0, 20) : [];
+}
+
+function fmgrSaveBookmarks(serverId, list) {
+  try {
+    const store = fmgrBookmarkStore();
+    store[String(serverId)] = list.slice(0, 20);
+    window.localStorage.setItem(FMGR_BOOKMARKS_KEY, JSON.stringify(store));
+  } catch {
+    // A locked profile keeps its bookmarks for this window only.
+  }
+}
+
+function fmgrBookmarks() {
+  if (!Array.isArray(state.fmgr.bookmarks)) state.fmgr.bookmarks = [];
+  return state.fmgr.bookmarks;
+}
+
+function fmgrBookmarkToggle(path) {
+  if (!path) return false;
+  const list = fmgrBookmarks();
+  const at = list.indexOf(path);
+  if (at === -1) list.unshift(path);
+  else list.splice(at, 1);
+  const server = selectedServer();
+  if (server) fmgrSaveBookmarks(server.id, list);
+  return at === -1;
+}
+
+/** Newest first, at most twelve: where this window has been, not a history. */
+function fmgrRememberPath(path) {
+  if (!path) return;
+  const list = state.fmgr.recent || (state.fmgr.recent = []);
+  const at = list.indexOf(path);
+  if (at !== -1) list.splice(at, 1);
+  list.unshift(path);
+  if (list.length > 12) list.length = 12;
+}
+
+/* ---------------- file manager: selection ---------------- */
+
+function fmgrVisibleEntries(side) {
+  const pane = fmgrPane(side);
+  const sorted = fmgrSortedEntries(pane.entries, state.fmgr.hiddenFiles, state.fmgr.sortBy, state.fmgr.sortDir);
+  const needle = (state.fmgr.filter || '').trim().toLowerCase();
+  return needle ? sorted.filter((entry) => entry.name.toLowerCase().includes(needle)) : sorted;
+}
+
+/**
+ * A click selects; a double-click opens. Ctrl/Cmd adds to the selection and
+ * Shift takes a range — the model every desktop file manager uses.
+ */
+/** Selecting a row must not throw the reader back to the top of the folder. */
+function fmgrRenderKeepingScroll(side) {
+  const wrap = els.main.querySelector(`.fmgr-pane[data-pane="${side}"] .fmgr-table-wrap`);
+  const top = wrap ? wrap.scrollTop : 0;
+  renderMain();
+  const next = els.main.querySelector(`.fmgr-pane[data-pane="${side}"] .fmgr-table-wrap`);
+  if (next && top) next.scrollTop = top;
+}
+
+function fmgrSelectRow(side, name, { additive = false, range = false } = {}) {
+  const pane = fmgrPane(side);
+  const names = fmgrVisibleEntries(side).map((entry) => entry.name);
+  state.fmgr.activePane = side;
+
+  if (range && state.fmgr.anchor && state.fmgr.anchor.side === side) {
+    const from = names.indexOf(state.fmgr.anchor.name);
+    const to = names.indexOf(name);
+    if (from !== -1 && to !== -1) {
+      const start = Math.min(from, to);
+      const end = Math.max(from, to);
+      pane.selected = names.slice(start, end + 1);
+      fmgrRenderKeepingScroll(side);
+      return;
+    }
+  }
+
+  if (additive) {
+    pane.selected = pane.selected.includes(name)
+      ? pane.selected.filter((item) => item !== name)
+      : pane.selected.concat(name);
+  } else {
+    pane.selected = [name];
+  }
+  state.fmgr.anchor = { side, name };
+  fmgrRenderKeepingScroll(side);
+}
+
+function fmgrOpenEntry(side, name) {
+  const server = selectedServer();
+  if (!server) return undefined;
+  const pane = fmgrPane(side);
+  const entry = pane.entries.find((item) => item.name === name);
+  if (!entry) return undefined;
+  state.fmgr.activePane = side;
+  if (entry.kind === 'dir') return openServerPane(server, side, absolutePath(pane.path, name));
+  return openFileInEditor(server, side, entry);
+}
+
+function fmgrSelectedBytes(side) {
+  const pane = fmgrPane(side);
+  return pane.entries
+    .filter((entry) => pane.selected.includes(entry.name))
+    .reduce((sum, entry) => sum + (entry.size || 0), 0);
+}
+
+/* ---------------- file manager rendering ---------------- */
+
+function fmgrTopBar(side) {
+  const pane = fmgrPane(side);
+  const canGoBack = pane.backStack.length > 0;
+  const canGoForward = pane.forwardStack.length > 0;
+  const canGoUp = Boolean(pane.parent && pane.parent !== pane.path);
+  const editing = state.fmgr.pathEdit === side;
+  const bookmarked = pane.path ? fmgrBookmarks().includes(pane.path) : false;
+  const twoPanes = !state.fmgr.singlePane;
+  const crumbs = fmgrBreadcrumbs(pane.path).map((crumb, index, all) => {
+    const last = index === all.length - 1;
+    return `${index ? '<span class="fmgr-crumb-sep" aria-hidden="true">/</span>' : ''}<button class="fmgr-crumb${
+      last ? ' current' : ''
+    }" data-fact="fmgr-crumb" data-pane="${side}" data-path="${esc(crumb.path)}"${
+      last ? ' aria-current="page"' : ''
+    }>${esc(crumb.label)}</button>`;
+  }).join('');
 
   return `
-    <section class="pane">
-      <div class="pane-head">
-        <input class="text-input pane-input" id="pane-path-${side}" value="${esc(pane.path || '')}" placeholder="/var/log" autocomplete="off" spellcheck="false" />
-        <span class="spacer"></span>
-        <button class="btn" data-sact="files-up" data-pane="${side}"${pane.parent && pane.parent !== pane.path ? '' : ' disabled'}>Up</button>
-        <button class="btn" data-sact="files-mkdir" data-pane="${side}">New folder</button>
-        <button class="btn icon-only" data-sact="files-refresh-pane" data-pane="${side}" title="Read this folder again" aria-label="Read this folder again">${icon('refresh')}</button>
+    <div class="fmgr-topbar">
+      ${twoPanes ? `<span class="fmgr-pane-label" aria-hidden="true">${side === 'left' ? 'L' : 'R'}</span>` : ''}
+      <button class="fmgr-iconbtn" data-fact="fmgr-back" data-pane="${side}"${canGoBack ? '' : ' disabled'} title="Back (Alt+Left)" aria-label="Back">${icon('chevron-left', { size: 15 })}</button>
+      <button class="fmgr-iconbtn" data-fact="fmgr-forward" data-pane="${side}"${canGoForward ? '' : ' disabled'} title="Forward (Alt+Right)" aria-label="Forward">${icon('chevron-right', { size: 15 })}</button>
+      <button class="fmgr-iconbtn" data-fact="fmgr-up" data-pane="${side}"${canGoUp ? '' : ' disabled'} title="Up one folder (Alt+Up)" aria-label="Up one folder">${icon('arrow-up', { size: 15 })}</button>
+      <button class="fmgr-iconbtn" data-fact="fmgr-home" data-pane="${side}" title="Home folder" aria-label="Home folder">${icon('home', { size: 15 })}</button>
+      <div class="fmgr-address">
+        ${
+          editing
+            ? `<input class="fmgr-address-input" id="fmgr-path-${side}" value="${esc(pane.path || '')}" placeholder="/var/log" autocomplete="off" spellcheck="false" aria-label="Path in the ${side} pane" />
+               <button class="fmgr-iconbtn" data-fact="fmgr-go" data-pane="${side}" title="Go (Enter)" aria-label="Go to this path">${icon('arrow-right', { size: 14 })}</button>
+               <button class="fmgr-iconbtn" data-fact="fmgr-path-cancel" data-pane="${side}" title="Cancel (Esc)" aria-label="Cancel path editing">${icon('close', { size: 13 })}</button>`
+            : `<div class="fmgr-crumbs">${crumbs || '<span class="fmgr-crumb current">/</span>'}</div>
+               <button class="fmgr-iconbtn" data-fact="fmgr-path-edit" data-pane="${side}" title="Edit path (Ctrl+L)" aria-label="Edit path">${icon('pencil', { size: 13 })}</button>`
+        }
       </div>
-      ${pane.error ? `<div class="notice bad"><p>${esc(pane.error)}</p></div>` : ''}
-      ${
-        pane.entries.length
-          ? `<div class="table-wrap"><table class="grid"><thead><tr><th></th><th>Name</th><th>Size</th></tr></thead><tbody>${rows}</tbody></table></div>`
-          : '<p class="busy pad-10">Nothing here.</p>'
-      }
-      <div class="pane-foot">
-        <span class="busy">${count ? `${count} selected` : `${pane.entries.length} entries`}</span>
-        <span class="spacer"></span>
-        <button class="btn primary" data-sact="files-copy" data-pane="${side}"${count ? '' : ' disabled'}>Copy ${arrow}</button>
-        <button class="btn" data-sact="files-move" data-pane="${side}"${count ? '' : ' disabled'}>Move ${arrow}</button>
-        <button class="btn" data-sact="files-rename" data-pane="${side}"${count === 1 ? '' : ' disabled'}>Rename</button>
-        <button class="btn danger" data-sact="files-delete" data-pane="${side}"${count ? '' : ' disabled'}>Delete</button>
+      <button class="fmgr-iconbtn${bookmarked ? ' active' : ''}" data-fact="fmgr-bookmark-toggle" data-pane="${side}" title="${
+        bookmarked ? 'Remove this folder from bookmarks' : 'Bookmark this folder'
+      }" aria-label="${bookmarked ? 'Remove bookmark' : 'Bookmark this folder'}" aria-pressed="${bookmarked}">${icon('star', {
+        size: 15,
+      })}</button>
+      <button class="fmgr-iconbtn" data-fact="fmgr-refresh-pane" data-pane="${side}" title="Refresh this folder" aria-label="Refresh this folder">${icon(
+        'refresh',
+        { size: 14 },
+      )}</button>
+    </div>`;
+}
+
+function fmgrActionBar() {
+  const f = state.fmgr;
+  const recent = (f.recent || []).filter((path) => path && path !== fmgrPane('left').path);
+  const bookmarks = fmgrBookmarks();
+  const options = (list, label) =>
+    `<option value="">${esc(label)}</option>${list
+      .map((path) => `<option value="${esc(path)}">${esc(path)}</option>`)
+      .join('')}`;
+
+  return `
+    <div class="fmgr-actionbar">
+      <input class="fmgr-search" id="fmgr-filter" type="search" placeholder="Filter files…" value="${esc(f.filter)}" aria-label="Filter files" />
+      <span class="fmgr-sep-v" aria-hidden="true"></span>
+      <button class="fmgr-btn" data-fact="fmgr-new-folder" title="New folder">${icon('folder', { size: 13 })} New folder</button>
+      <button class="fmgr-btn" data-fact="fmgr-new-file" title="New file">${icon('file', { size: 13 })} New file</button>
+      <button class="fmgr-btn" data-fact="fmgr-upload" title="Upload from this computer">${icon('upload', { size: 13 })} Upload</button>
+      <span class="fmgr-sep-v" aria-hidden="true"></span>
+      <select class="fmgr-select" id="fmgr-recent" aria-label="Recent locations">${options(recent, 'Recent…')}</select>
+      <select class="fmgr-select" id="fmgr-bookmarks" aria-label="Bookmarks">${options(bookmarks, 'Bookmarks…')}</select>
+      <span class="spacer"></span>
+      <label class="fmgr-sortby" for="fmgr-sort">Sort</label>
+      <select class="fmgr-select" id="fmgr-sort" aria-label="Sort by">
+        ${[
+          ['name', 'Name'],
+          ['size', 'Size'],
+          ['date', 'Modified'],
+          ['perms', 'Permissions'],
+          ['owner', 'Owner'],
+        ]
+          .map(([value, label]) => `<option value="${value}"${f.sortBy === value ? ' selected' : ''}>${label}</option>`)
+          .join('')}
+      </select>
+      <button class="fmgr-iconbtn" data-fact="fmgr-sort-dir" title="Reverse the sort order" aria-label="Reverse the sort order">${
+        f.sortDir === 'desc' ? icon('chevron-up', { size: 14 }) : icon('chevron-down', { size: 14 })
+      }</button>
+      <span class="fmgr-sep-v" aria-hidden="true"></span>
+      <button class="fmgr-btn${f.hiddenFiles ? ' active' : ''}" data-fact="fmgr-toggle-hidden" title="Show hidden files" aria-pressed="${f.hiddenFiles}">${icon(
+        f.hiddenFiles ? 'eye' : 'eye-off',
+        { size: 13 },
+      )} Hidden</button>
+      <button class="fmgr-btn" data-fact="fmgr-toggle-pane-mode" title="${f.singlePane ? 'Show two panes' : 'Show one pane'}">${icon('columns', {
+        size: 13,
+      })} ${f.singlePane ? 'Two panes' : 'One pane'}</button>
+      <button class="fmgr-btn" data-fact="fmgr-refresh" title="Refresh both panes">${
+        f.loading ? '<span class="spinner"></span> Reading' : `${icon('refresh', { size: 13 })} Refresh both`
+      }</button>
+    </div>`;
+}
+
+function fmgrPanesWrapper() {
+  const f = state.fmgr;
+  const two = !f.singlePane;
+  return `
+    <div class="fmgr">
+      ${fmgrActionBar()}
+      <div class="fmgr-panes${two ? ' two' : ''}">
+        ${fmgrPaneView('left')}
+        ${two ? fmgrPaneView('right') : ''}
       </div>
+      ${f.transfersOpen ? fmgrTransfersPanel() : ''}
+      ${fmgrStatusBar()}
+    </div>`;
+}
+
+function fmgrStatusBar() {
+  const f = state.fmgr;
+  const pane = fmgrPane(f.activePane);
+  const entries = fmgrVisibleEntries(f.activePane);
+  const folders = entries.filter((entry) => entry.kind === 'dir').length;
+  const files = entries.length - folders;
+  const hidden = pane.entries.filter((entry) => entry.name.startsWith('.')).length;
+  return `
+    <div class="fmgr-statusbar">
+      <span>${folders} folder${folders === 1 ? '' : 's'}, ${files} file${files === 1 ? '' : 's'}</span>
+      ${pane.selected.length ? `<span>· ${pane.selected.length} selected</span>` : ''}
+      ${f.filter ? `<span>· filtered by “${esc(f.filter)}”</span>` : ''}
+      ${!f.hiddenFiles && hidden ? `<span>· ${hidden} hidden</span>` : ''}
+      <span class="spacer"></span>
+      <span class="fmgr-status-path mono" title="${esc(pane.path || '')}">${esc(pane.path || 'No folder open')}</span>
+    </div>`;
+}
+
+function fmgrSelectionBar(side) {
+  const pane = fmgrPane(side);
+  const count = pane.selected.length;
+  if (!count) return '';
+  const bytes = fmgrSelectedBytes(side);
+  const arrow = side === 'left' ? '→' : '←';
+  const otherPath = fmgrOtherPane(side).path;
+  return `
+    <div class="fmgr-selectionbar" role="region" aria-label="Actions for the selection">
+      <span class="fmgr-selection-count">${count} selected</span>
+      ${bytes ? `<span class="fmgr-selection-size">${fmgrHumanSize(bytes)}</span>` : ''}
+      <span class="fmgr-sep-v" aria-hidden="true"></span>
+      <button class="fmgr-btn" data-fact="fmgr-copy" data-pane="${side}" title="Copy to the ${side === 'left' ? 'right' : 'left'} pane">${icon('copy', {
+        size: 13,
+      })} Copy ${arrow}</button>
+      <button class="fmgr-btn" data-fact="fmgr-move" data-pane="${side}"${otherPath ? '' : ' disabled'} title="${
+        otherPath ? `Move to the ${side === 'left' ? 'right' : 'left'} pane` : 'Open a folder in the other pane first'
+      }">${icon('move', { size: 13 })} Move ${arrow}</button>
+      <button class="fmgr-btn" data-fact="fmgr-download" data-pane="${side}">${icon('download', { size: 13 })} Download</button>
+      <button class="fmgr-btn" data-fact="fmgr-compress" data-pane="${side}">${icon('compress', { size: 13 })} Compress</button>
+      <button class="fmgr-btn" data-fact="fmgr-rename" data-pane="${side}"${count === 1 ? '' : ' disabled'} title="${
+        count === 1 ? 'Rename (F2)' : 'Select one entry to rename'
+      }">${icon('pencil', { size: 13 })} Rename</button>
+      <button class="fmgr-btn" data-fact="fmgr-properties" data-pane="${side}"${count === 1 ? '' : ' disabled'} title="${
+        count === 1 ? 'Properties' : 'Select one entry for its properties'
+      }">${icon('info', { size: 13 })} Properties</button>
+      <span class="spacer"></span>
+      <button class="fmgr-btn danger" data-fact="fmgr-delete" data-pane="${side}" title="Delete (Del)">${icon('trash', { size: 13 })} Delete</button>
+      <button class="fmgr-iconbtn" data-fact="fmgr-clear-selection" data-pane="${side}" title="Clear the selection (Esc)" aria-label="Clear the selection">${icon(
+        'close',
+        { size: 13 },
+      )}</button>
+    </div>`;
+}
+
+function fmgrPaneView(side) {
+  const pane = fmgrPane(side);
+  const active = state.fmgr.activePane === side;
+  const entries = fmgrVisibleEntries(side);
+  const table = entries.length
+    ? `
+      <div class="fmgr-table-wrap">
+        <table class="fmgr-table" data-pane="${side}" aria-label="Files in ${esc(pane.path || 'this folder')}">
+          <thead><tr>
+            <th class="fmgr-col-check"><input type="checkbox" data-fact="fmgr-select-all" data-pane="${side}"${
+              entries.every((entry) => pane.selected.includes(entry.name)) ? ' checked' : ''
+            } aria-label="Select every file shown" /></th>
+            <th class="fmgr-col-icon"><span class="sr-only">Type</span></th>
+            ${fmgrSortHeader(side, 'name', 'Name', 'fmgr-col-name')}
+            ${fmgrSortHeader(side, 'size', 'Size', 'fmgr-col-size')}
+            ${fmgrSortHeader(side, 'date', 'Modified', 'fmgr-col-date')}
+            ${fmgrSortHeader(side, 'perms', 'Perms', 'fmgr-col-perms')}
+            ${fmgrSortHeader(side, 'owner', 'Owner', 'fmgr-col-owner')}
+            <th class="fmgr-col-group">Group</th>
+            <th class="fmgr-col-menu"><span class="sr-only">Actions</span></th>
+          </tr></thead>
+          <tbody>${entries.map((entry) => fmgrRow(side, entry, pane.selected)).join('')}</tbody>
+        </table>
+      </div>`
+    : '';
+
+  let body;
+  if (pane.error) {
+    body = `<div class="fmgr-error"><p class="fmgr-error-title">Could not read this folder</p><p>${esc(pane.error)}</p>
+      <button class="fmgr-btn" data-fact="fmgr-refresh-pane" data-pane="${side}">${icon('refresh', { size: 13 })} Try again</button></div>`;
+  } else if (state.fmgr.loading && !pane.entries.length) {
+    body = fmgrSkeleton();
+  } else if (!pane.path) {
+    body = `<div class="fmgr-empty">${icon('folder', { size: 30 })}<p>No folder open</p>
+      <p class="fmgr-empty-hint">Type a path in the address bar or pick a bookmark.</p></div>`;
+  } else if (!pane.entries.length) {
+    body = `<div class="fmgr-empty">${icon('folder', { size: 30 })}<p>This folder is empty</p>
+      <p class="fmgr-empty-hint">Use New folder or Upload to put something here.</p></div>`;
+  } else if (!entries.length) {
+    body = `<div class="fmgr-empty">${icon('search', { size: 26 })}<p>Nothing matches “${esc(state.fmgr.filter)}”</p>
+      <button class="fmgr-btn" data-fact="fmgr-clear-filter">Clear the filter</button></div>`;
+  } else {
+    body = table;
+  }
+
+  return `
+    <section class="fmgr-pane${active ? ' active' : ''}" data-pane="${side}" aria-label="${side} folder pane">
+      ${fmgrTopBar(side)}
+      ${body}
+      ${fmgrSelectionBar(side)}
     </section>`;
 }
 
-function serverFilesBody(server) {
-  const files = state.serverFiles;
+function fmgrSortHeader(side, key, label, className = '') {
+  const active = state.fmgr.sortBy === key;
+  return `<th class="sortable ${className}${active ? ' active' : ''}" data-fact="fmgr-sort" data-sort="${key}" data-pane="${side}"${
+    active ? ` aria-sort="${state.fmgr.sortDir === 'desc' ? 'descending' : 'ascending'}"` : ''
+  } title="Sort by ${label.toLowerCase()}"><span class="th-sort">${label}${
+    active ? ` <span class="fmgr-sort-arrow ${state.fmgr.sortDir}"></span>` : ''
+  }</span></th>`;
+}
+
+function fmgrRow(side, entry, selected) {
+  const isSelected = selected.includes(entry.name);
+  const isDir = entry.kind === 'dir';
+  const size = entry.size != null && entry.size >= 0 ? fmgrHumanSize(entry.size) : '—';
+  const perms = entry.mode ? fmgrOctalFromMode(entry.mode) : '—';
+  const linkNote =
+    entry.kind === 'link' && entry.target
+      ? `<span class="fmgr-row-note" title="Links to ${esc(entry.target)}">→ ${esc(entry.target)}</span>`
+      : '';
+
   return `
-    <div class="logs-bar">
-      <span class="busy">Two folders on ${esc(server.host)}. Tick entries in one pane, then copy or move them into the other. A folder opens when you click it.</span>
+    <tr class="${isSelected ? 'selected' : ''}" data-name="${esc(entry.name)}" data-pane="${side}" tabindex="0">
+      <td class="fmgr-col-check"><input type="checkbox" data-fact="fmgr-select" data-pane="${side}" data-name="${esc(
+        entry.name,
+      )}"${isSelected ? ' checked' : ''} aria-label="Select ${esc(entry.name)}" /></td>
+      <td class="fmgr-col-icon">${fmgrEntryIcon(entry)}</td>
+      <td class="fmgr-col-name">
+        <span class="fmgr-name-text" title="${esc(entry.name)}${entry.target ? ` → ${entry.target}` : ''}">${esc(entry.name)}${
+          isDir ? '<span class="fmgr-dir-slash">/</span>' : ''
+        }</span>
+        ${linkNote}
+      </td>
+      <td class="fmgr-col-size mono">${size}</td>
+      <td class="fmgr-col-date">${esc(entry.modified || '—')}</td>
+      <td class="fmgr-col-perms mono" title="${esc(entry.mode || '')}">${perms}</td>
+      <td class="fmgr-col-owner mono">${esc(entry.owner || '—')}</td>
+      <td class="fmgr-col-group mono">${esc(entry.group || '—')}</td>
+      <td class="fmgr-col-menu">
+        <button class="fmgr-rowmenu" data-fact="fmgr-row-menu" data-pane="${side}" data-name="${esc(
+          entry.name,
+        )}" title="Actions for ${esc(entry.name)}" aria-label="Actions for ${esc(entry.name)}" aria-haspopup="menu">${icon('more', {
+          size: 14,
+        })}</button>
+      </td>
+    </tr>`;
+}
+
+function fmgrSkeleton() {
+  let rows = '';
+  for (let i = 0; i < 6; i++) {
+    rows += `<div class="fmgr-skeleton-row">
+      <span class="skeleton-block name"></span>
+      <span class="skeleton-block size"></span>
+      <span class="skeleton-block date"></span>
+    </div>`;
+  }
+  return `<div class="fmgr-skeleton">${rows}</div>`;
+}
+
+function fmgrTransfersPanel() {
+  const tf = state.fmgr.transfers;
+  if (!tf.length) return '';
+  const rows = tf.map((t) => {
+    const iconSvg = icon(t.direction === 'upload' ? 'upload' : 'download', { size: 13 });
+    const statusClass = t.done ? (t.error ? 'error' : 'done') : t.active ? 'running' : 'pending';
+    // Item counters and byte totals are what an upload can honestly report: scp
+    // gives no per-byte callback, so the bar moves per finished item.
+    // fmgrHumanSize reports 0 as a dash, which reads wrong next to a total.
+    const moved = (bytes) => (bytes === 0 ? '0 B' : fmgrHumanSize(bytes));
+    const counter =
+      t.itemsTotal > 0
+        ? `${t.itemsDone || 0}/${t.itemsTotal}${t.bytesTotal ? ` · ${moved(t.bytesDone || 0)} of ${fmgrHumanSize(t.bytesTotal)}` : ''}`
+        : '';
+    const statusText = t.done
+      ? t.error
+        ? 'Error'
+        : `Done${counter ? ` · ${counter}` : ''}`
+      : `${t.active ? 'Transferring' : 'Pending'}${counter ? ` · ${counter}` : ''}`;
+    const pct =
+      t.itemsTotal > 0
+        ? Math.round(((t.itemsDone || 0) / t.itemsTotal) * 100)
+        : t.total && t.total > 0
+          ? Math.round(((t.done || 0) / t.total) * 100)
+          : 0;
+    return `
+      <div class="fmgr-transfer" data-tf-id="${t.id}">
+        <span class="fmgr-tf-icon">${iconSvg}</span>
+        <div class="fmgr-tf-info">
+          <div class="fmgr-tf-name">${esc(t.name)}</div>
+          <div class="fmgr-tf-path">${esc(t.source)} → ${esc(t.dest)}</div>
+        </div>
+        <div class="fmgr-tf-progress"><span style="width:${pct}%"></span></div>
+                  <span class="fmgr-tf-speed mono">${t.speed || '—'}</span>
+        <span class="fmgr-tf-status ${statusClass}"${t.error ? ` title="${esc(t.error)}"` : ''}>${statusText}</span>
+        <div class="fmgr-tf-actions">
+          ${!t.done && t.cancellable !== false ? `<button class="fmgr-btn" data-fact="fmgr-cancel-tf" data-tf-id="${t.id}" title="Cancel" aria-label="Cancel transfer">${icon('close', { size: 12 })}</button>` : ''}
+          ${t.done && !t.error && t.retriable !== false ? `<button class="fmgr-btn" data-fact="fmgr-retry-tf" data-tf-id="${t.id}" title="Retry" aria-label="Retry transfer">${icon('refresh', { size: 12 })} Retry</button>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+  return `
+    <div class="fmgr-transfers">
+      <div class="fmgr-transfer" style="background:var(--surface-2);border-bottom:1px solid var(--border);padding:4px 10px;font-size:11.5px;color:var(--text-muted);display:flex;align-items:center;gap:8px;">
+        <span style="flex:1"><strong>Transfers</strong> (${tf.filter(t => !t.done).length} active)</span>
+        <button class="fmgr-btn" data-fact="fmgr-close-transfers" title="Close">${icon('close', { size: 12 })}</button>
+      </div>
+      ${rows}
+    </div>`;
+}
+
+/**
+ * Fold one upload step into its transfer row.
+ *
+ * Only measured facts are shown: the item count, the bytes that have actually
+ * finished, and the speed of the last finished item. scp reports nothing while
+ * a single file is moving, so the bar advances per item rather than pretending
+ * to know a percentage inside one file.
+ */
+function fmgrApplyUploadProgress(payload) {
+  if (!payload) return;
+  const row = state.fmgr.transfers.find((entry) => entry.id === state.fmgr.uploadId) || null;
+  if (!row) return;
+
+  const plural = (n) => `${n} item${n === 1 ? '' : 's'}`;
+
+  if (payload.phase === 'chosen') {
+    row.itemsTotal = payload.total || 0;
+    row.name = `Uploading ${plural(payload.total || 0)}`;
+    row.active = true;
+  } else if (payload.phase === 'start') {
+    row.itemsTotal = payload.total || 0;
+    row.bytesTotal = payload.bytesTotal || 0;
+    row.name =
+      payload.files && payload.files !== payload.total
+        ? `Uploading ${plural(payload.total || 0)} (${payload.files} files) to ${payload.dir || row.dest}`
+        : `Uploading ${plural(payload.total || 0)} to ${payload.dir || row.dest}`;
+    row.active = true;
+  } else if (payload.phase === 'item') {
+    row.itemsDone = Math.max(0, (payload.index || 1) - 1);
+    row.bytesDone = payload.bytesDone || 0;
+    row.bytesTotal = payload.bytesTotal || row.bytesTotal;
+    row.name = `Uploading ${payload.index}/${payload.total}: ${payload.name}`;
+    row.active = true;
+  } else if (payload.phase === 'item-done') {
+    row.itemsDone = payload.index || 0;
+    row.bytesDone = payload.bytesDone || 0;
+    row.bytesTotal = payload.bytesTotal || row.bytesTotal;
+    if (payload.bytes > 0 && payload.elapsed > 0) {
+      row.speed = `${fmgrHumanSize(Math.round(payload.bytes / (payload.elapsed / 1000)))}/s`;
+    }
+  } else if (payload.phase === 'done') {
+    row.itemsDone = payload.total || row.itemsTotal;
+    row.bytesDone = payload.bytesDone || row.bytesDone;
+    row.bytesTotal = payload.bytesTotal || row.bytesTotal;
+    row.active = false;
+    row.done = true;
+    row.name = `Uploaded ${plural(payload.total || 0)}`;
+  } else if (payload.phase === 'error') {
+    row.active = false;
+    row.done = true;
+    row.error = payload.error || 'Upload failed';
+    row.name = payload.name ? `Upload failed: ${payload.name}` : 'Upload failed';
+  }
+
+  if (state.server && state.serverTab === 'files') renderMain();
+}
+
+/* ---------------- file manager: editor / preview ---------------- */
+
+async function openFileInEditor(server, side, entry) {
+  const pane = fmgrPane(side);
+  const path = absolutePath(pane.path, entry.name);
+  if (entry.kind === 'dir') return openServerPane(server, side, path);
+
+  // Large files: refuse to load into editor; offer tail instead.
+  if ((entry.size || 0) > 262144) {
+    return toast(`${entry.name} is larger than 256 KiB — not opened in editor.`, 'warn');
+  }
+
+  const result = await api.serverFilesStat(server.id, path);
+  if (!result.ok) return toast(result.error || 'Could not read file info.', 'bad');
+
+  // Read file content for preview/editor via ssh cat (max 256 KiB).
+  const catResult = await api.serverRun(server.id, `head -c 262144 -- ${server.ssh.shellQuote(path)} 2>&1`);
+  if (catResult && catResult.ok) {
+    state.fmgr.editorOpen = true;
+    state.fmgr.previewOpen = false;
+    state.fmgr.editor = {
+      serverId: server.id,
+      side,
+      path,
+      name: entry.name,
+      mode: 'edit',
+      text: catResult.stdout || '',
+      size: entry.size || 0,
+      modeBits: result.modeBits || entry.mode || '',
+      owner: result.owner || entry.owner || '',
+      group: result.group || entry.group || '',
+      mtime: result.mtime != null ? new Date(result.mtime * 1000).toLocaleString() : (entry.modified || '—'),
+      linkTarget: entry.kind === 'link' ? entry.target : null,
+      dirty: false,
+      savedText: catResult.stdout || '',
+    };
+    state.fmgr.propsOpen = false;
+    state.fmgr.previewOpen = false;
+    renderMain();
+    return undefined;
+  }
+
+  // If cat failed (binary, permission), show read-only preview if text-like.
+  state.fmgr.previewOpen = true;
+  state.fmgr.editorOpen = false;
+  state.fmgr.preview = {
+    serverId: server.id,
+    side,
+    path,
+    name: entry.name,
+    size: entry.size || 0,
+    modeBits: result.modeBits || entry.mode || '',
+    owner: result.owner || entry.owner || '',
+    group: result.group || entry.group || '',
+    mtime: result.mtime != null ? new Date(result.mtime * 1000).toLocaleString() : (entry.modified || '—'),
+    linkTarget: entry.kind === 'link' ? entry.target : null,
+    text: catResult && catResult.ok ? (catResult.stdout || '') : '(unreadable)',
+  };
+  state.fmgr.propsOpen = false;
+  renderMain();
+  return undefined;
+}
+
+function fmgrEditorBar() {
+  const e = state.fmgr.editor;
+  if (!e) return '';
+  return `
+    <div class="fmgr-editor-bar">
+      <input class="fmgr-path" value="${esc(e.path)}" aria-label="File path" readonly />
       <span class="spacer"></span>
-      <button class="btn" data-sact="files-refresh"${files.loading ? ' disabled' : ''}>${files.loading ? '<span class="spinner"></span> Reading' : `${icon('refresh')} Refresh both`}</button>
-    </div>
-    <div class="panes">${filesPane('left')}${filesPane('right')}</div>`;
+      <button class="fmgr-btn" data-fact="fmgr-editor-save" title="Save (Ctrl+S)" aria-label="Save">${icon('save', { size: 13 })} Save</button>
+      <button class="fmgr-btn" data-fact="fmgr-editor-save-as" title="Save As…" aria-label="Save As">${icon('save', { size: 13 })} Save As…</button>
+      ${e.dirty ? '<span class="dirty-warn">Unsaved changes</span>' : ''}
+      <span class="spacer"></span>
+      <button class="fmgr-btn" data-fact="fmgr-editor-close" title="Close editor" aria-label="Close editor">${icon('close', { size: 13 })} Close</button>
+    </div>`;
+}
+
+function fmgrEditorBody() {
+  const e = state.fmgr.editor;
+  if (!e) return '';
+  const lines = (e.text || '').split('\n');
+  const lineNumbers = lines.map((_, i) => `${i + 1}`).join('\n');
+  const maxLines = String(lines.length);
+  const pad = String(maxLines.length);
+  const padded = lines.map((l) => String(l).padStart(1, ' ')).join('\n');
+  return `
+    <div class="fmgr-editor-wrap">
+      ${fmgrEditorBar()}
+      <div class="fmgr-editor-inner">
+        <div class="fmgr-editor-lines" aria-hidden="true">${esc(lineNumbers)}</div>
+        <textarea class="fmgr-editor" id="fmgr-editor-textarea" spellcheck="false" aria-label="Edit ${esc(e.name)}">${esc(e.text)}</textarea>
+      </div>
+    </div>`;
+}
+
+function fmgrPreviewBody() {
+  const p = state.fmgr.preview;
+  if (!p) return '';
+  const text = p.text || '';
+  // Basic syntax highlighting via simple markup for common formats.
+  let highlighted = esc(text);
+  if (p.name.endsWith('.json')) {
+    highlighted = highlighted
+      .replace(/(&quot;[^&]+&quot;)\s*:/g, '<strong>$1</strong>:')
+      .replace(/:\s*(&quot;[^&]+&quot;|true|false|null|\d+)/g, ': <em>$1</em>');
+  } else if (p.name.endsWith('.md') || p.name.endsWith('.markdown')) {
+    highlighted = text
+      .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+      .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+      .replace(/^# (.+)$/gm, '<h1>$1</h1>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/(`[^`]+`)/g, '<code>$1</code>')
+      .replace(/^- (.+)$/gm, '<li>$1</li>');
+    // Wrap remaining lines that are not already headings or list items in <p>.
+    highlighted = highlighted
+      .split('\n')
+      .map((line) => {
+        if (/^<[hH][1-3]|<\/li>|<li|<p/.test(line)) return line;
+        return `<p>${line}</p>`;
+      })
+      .join('\n');
+    highlighted = `<div class="fmgr-preview-markdown">${highlighted}</div>`;
+  } else if (p.name.endsWith('.yaml') || p.name.endsWith('.yml')) {
+    highlighted = esc(text)
+      .replace(/^([a-zA-Z_][a-zA-Z0-9_.-]*):/gm, '<strong>$1</strong>:')
+      .replace(/:\s+(\S+)/g, ': <code>$1</code>');
+  }
+  return `
+    <div class="fmgr-preview">${highlighted || '(empty file)'}</div>`;
+}
+
+function fmgrEditorPanel() {
+  if (!state.fmgr.editorOpen) return '';
+  return `
+    <div class="fmgr-editor-wrap">
+      ${fmgrEditorBar()}
+      ${fmgrEditorBody()}
+    </div>`;
+}
+
+function fmgrPreviewPanel() {
+  if (!state.fmgr.previewOpen) return '';
+  return `
+    <div class="fmgr-preview-wrap">
+      <div class="fmgr-editor-bar">
+        <input class="fmgr-path" value="${esc(state.fmgr.preview.path)}" aria-label="File path" readonly />
+        <span class="spacer"></span>
+        <button class="fmgr-btn" data-fact="fmgr-preview-edit" title="Open in editor" aria-label="Edit file">${icon('pencil', { size: 13 })} Edit</button>
+        <button class="fmgr-btn" data-fact="fmgr-preview-close" title="Close preview" aria-label="Close preview">${icon('close', { size: 13 })} Close</button>
+      </div>
+      ${fmgrPreviewBody()}
+    </div>`;
+}
+
+/* ---------------- file manager: properties drawer ---------------- */
+
+function fmgrPropsPanel() {
+  const t = state.fmgr.contextTarget;
+  if (!t || !t.entry) return '';
+  const e = t.entry;
+  const pane = fmgrPane(t.side);
+  const fullPath = absolutePath(pane.path, e.name);
+  const permOctal = e.mode ? fmgrOctalFromMode(e.mode) : '—';
+  const perms = e.mode || '---------';
+  const r = perms[1] !== '-' ? 'on' : '';
+  const w = perms[2] !== '-' ? 'on' : '';
+  const x = perms[3] !== '-' ? 'on' : '';
+  const rG = perms[4] !== '-' ? 'on' : '';
+  const wG = perms[5] !== '-' ? 'on' : '';
+  const xG = perms[6] !== '-' ? 'on' : '';
+  const rO = perms[7] !== '-' ? 'on' : '';
+  const wO = perms[8] !== '-' ? 'on' : '';
+  const xO = perms[9] !== '-' ? 'on' : '';
+
+  return `
+    <div class="fmgr-props-panel">
+      <div class="fmgr-props">
+        <h3>Properties: ${esc(e.name)}</h3>
+        <dl class="fmgr-prop-grid">
+          <dt>Name</dt><dd>${esc(e.name)}</dd>
+          <dt>Type</dt><dd>${e.kind === 'dir' ? 'Folder' : e.kind === 'link' ? 'Symbolic link' : 'File'}</dd>
+          <dt>Full path</dt><dd class="mono">${esc(fullPath)}</dd>
+          <dt>Size</dt><dd>${fmgrHumanSize(e.size)} (${e.size || 0} bytes)</dd>
+          <dt>Modified</dt><dd>${esc(e.modified || '—')}</dd>
+          <dt>Owner</dt><dd>${esc(e.owner || '—')}</dd>
+          <dt>Group</dt><dd>${esc(e.group || '—')}</dd>
+          <dt>Permissions</dt><dd><code>${esc(permOctal)}</code> (${esc(e.mode || '—')})</dd>
+          ${e.kind === 'link' && e.target ? `<dt>Link target</dt><dd class="mono">${esc(e.target)}</dd>` : ''}
+        </dl>
+
+        <div class="fmgr-prop-section">
+          <h4>Permissions (chmod)</h4>
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px">Click to toggle each permission bit. Changes are verified against the server.</p>
+          <div class="fmgr-perms" data-fact="fmgr-perm-toggle" data-owner="owner">
+            <span class="fmgr-perm-label">Owner</span>
+            <button class="fmgr-perm ${r ? 'on' : ''}" data-bit="r" data-who="owner" aria-label="Owner read">r</button>
+            <button class="fmgr-perm ${w ? 'on' : ''}" data-bit="w" data-who="owner" aria-label="Owner write">w</button>
+            <button class="fmgr-perm ${x ? 'on' : ''}" data-bit="x" data-who="owner" aria-label="Owner execute">x</button>
+          </div>
+          <div class="fmgr-perms" data-fact="fmgr-perm-toggle" data-owner="group">
+            <span class="fmgr-perm-label">Group</span>
+            <button class="fmgr-perm ${rG ? 'on' : ''}" data-bit="r" data-who="group" aria-label="Group read">r</button>
+            <button class="fmgr-perm ${wG ? 'on' : ''}" data-bit="w" data-who="group" aria-label="Group write">w</button>
+            <button class="fmgr-perm ${xG ? 'on' : ''}" data-bit="x" data-who="group" aria-label="Group execute">x</button>
+          </div>
+          <div class="fmgr-perms" data-fact="fmgr-perm-toggle" data-owner="other">
+            <span class="fmgr-perm-label">Other</span>
+            <button class="fmgr-perm ${rO ? 'on' : ''}" data-bit="r" data-who="other" aria-label="Other read">r</button>
+            <button class="fmgr-perm ${wO ? 'on' : ''}" data-bit="w" data-who="other" aria-label="Other write">w</button>
+            <button class="fmgr-perm ${xO ? 'on' : ''}" data-bit="x" data-who="other" aria-label="Other execute">x</button>
+          </div>
+          <div style="margin-top:8px">
+            <button class="fmgr-btn" data-fact="fmgr-chmod-apply" title="Apply permissions" aria-label="Apply permissions">${icon('check', { size: 13 })} Apply chmod</button>
+            ${e.kind === 'dir' ? '<label class="checkbox" style="margin-top:6px"><input type="checkbox" id="fmgr-chmod-recursive" /> Apply recursively to contents</label>' : ''}
+          </div>
+        </div>
+
+        ${e.kind !== 'link' ? `
+        <div class="fmgr-prop-section">
+          <h4>Ownership (chown)</h4>
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px">Change owner and group. Requires appropriate server permissions.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="field" style="margin:0"><label for="fmgr-chown-owner">Owner</label><input class="text-input" id="fmgr-chown-owner" value="${esc(e.owner || '')}" placeholder="owner" autocomplete="off" /></div>
+            <div class="field" style="margin:0"><label for="fmgr-chown-group">Group</label><input class="text-input" id="fmgr-chown-group" value="${esc(e.group || '')}" placeholder="group" autocomplete="off" /></div>
+          </div>
+          <div style="margin-top:8px">
+            <button class="fmgr-btn" data-fact="fmgr-chown-apply" title="Apply ownership" aria-label="Apply ownership">${icon('check', { size: 13 })} Apply chown</button>
+            ${e.kind === 'dir' ? '<label class="checkbox" style="margin-top:6px"><input type="checkbox" id="fmgr-chown-recursive" /> Apply recursively to contents</label>' : ''}
+          </div>
+        </div>` : ''}
+
+        <div class="fmgr-prop-section">
+          <h4>Operations</h4>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="fmgr-btn" data-fact="fmgr-open-from-props" title="Open / Enter" aria-label="Open">${icon('folder', { size: 13 })} Open / Enter</button>
+            <button class="fmgr-btn" data-fact="fmgr-edit-from-props" title="Edit in editor" aria-label="Edit">${icon('pencil', { size: 13 })} Edit</button>
+            <button class="fmgr-btn" data-fact="fmgr-copy-from-props" title="Copy to other pane" aria-label="Copy">${icon('copy', { size: 13 })} Copy to other pane</button>
+            <button class="fmgr-btn" data-fact="fmgr-download-from-props" title="Download" aria-label="Download">${icon('download', { size: 13 })} Download</button>
+            <button class="fmgr-btn danger" data-fact="fmgr-delete-from-props" title="Delete" aria-label="Delete">${icon('trash', { size: 13 })} Delete</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------------- file manager: context menu ---------------- */
+
+let fmgrContextMenu = null;
+
+function fmgrShowContextMenu(side, name, entry, x, y) {
+  hideFmgrContextMenu();
+  const isDir = entry.kind === 'dir';
+  const isArchive = !isDir && /\.(tar\.gz|tgz|tar\.bz2|tar\.xz|tar|zip)$/i.test(name);
+  const menu = document.createElement('div');
+  menu.className = 'fmgr-context';
+  menu.setAttribute('role', 'menu');
+  menu.innerHTML = `
+    <button class="fmgr-ctx-item" data-fact="fmgr-open" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('folder', { size: 13 })} Open / Enter</button>
+    ${isDir ? '' : `<button class="fmgr-ctx-item" data-fact="fmgr-open-embed" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('pencil', { size: 13 })} Preview / Edit</button>`}
+    <div class="fmgr-ctx-sep"></div>
+    <button class="fmgr-ctx-item" data-fact="fmgr-duplicate" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('copy', { size: 13 })} Duplicate</button>
+    <button class="fmgr-ctx-item" data-fact="fmgr-copy" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('copy', { size: 13 })} Copy to other pane</button>
+    ${isDir ? '' : `<button class="fmgr-ctx-item" data-fact="fmgr-download" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('download', { size: 13 })} Download</button>`}
+    ${isArchive ? `<button class="fmgr-ctx-item" data-fact="fmgr-extract" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('extract', { size: 13 })} Extract archive</button>` : ''}
+    <button class="fmgr-ctx-item" data-fact="fmgr-rename" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('pencil', { size: 13 })} Rename</button>
+    <div class="fmgr-ctx-sep"></div>
+    <button class="fmgr-ctx-item" data-fact="fmgr-properties" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('info', { size: 13 })} Properties</button>
+    <div class="fmgr-ctx-sep"></div>
+    <button class="fmgr-ctx-item danger" data-fact="fmgr-delete" data-pane="${side}" data-name="${esc(name)}" role="menuitem">${icon('trash', { size: 13 })} Delete</button>
+  `;
+  document.body.appendChild(menu);
+  menu.style.left = Math.max(4, Math.min(x, window.innerWidth - 220)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 6)) + 'px';
+  fmgrContextMenu = menu;
+  menu.addEventListener('click', (ev) => {
+    const item = ev.target.closest('[data-fact]');
+    if (!item) return;
+    hideFmgrContextMenu();
+    onServerAction(item.dataset.fact, item);
+  });
+}
+
+function hideFmgrContextMenu() {
+  if (fmgrContextMenu) {
+    fmgrContextMenu.remove();
+    fmgrContextMenu = null;
+  }
+}
+
+/**
+ * Copy and move say where they are going before they go, and a name that is
+ * already there gets a Replace / Skip / Cancel choice instead of a silent
+ * overwrite.
+ */
+function fmgrConfirmTransfer({ act, names, source, dest, conflicts = [] }) {
+  const verb = act === 'fmgr-copy' ? 'Copy' : 'Move';
+  const list = names
+    .slice(0, 10)
+    .map((name) => `<li class="mono">${esc(name)}</li>`)
+    .join('');
+  return new Promise((resolve) => {
+    const dialog = modal({
+      title: `${verb} ${names.length} entr${names.length === 1 ? 'y' : 'ies'}?`,
+      description: `From <span class="mono">${esc(source || '/')}</span> to <span class="mono">${esc(dest)}</span>.`,
+      body: `<ul class="busy ml-18">${list}</ul>${names.length > 10 ? `<p class="busy">…and ${names.length - 10} more.</p>` : ''}${
+        conflicts.length
+          ? `<p class="busy"><strong>${conflicts.length}</strong> name${conflicts.length === 1 ? '' : 's'} already exist${
+              conflicts.length === 1 ? 's' : ''
+            } at the destination. Replace overwrites it with this copy.</p>`
+          : ''
+      }`,
+      footer: `<button class="btn" data-close>Cancel</button>${
+        conflicts.length ? '<button class="btn" id="do-skip">Skip existing</button>' : ''
+      }<button class="btn primary" id="do-transfer">${verb}</button>`,
+    });
+    const settle = (value) => {
+      closeModal();
+      resolve(value);
+    };
+    dialog.querySelector('[data-close]').addEventListener('click', () => settle('cancel'));
+    const skip = dialog.querySelector('#do-skip');
+    if (skip) skip.addEventListener('click', () => settle('skip'));
+    dialog.querySelector('#do-transfer').addEventListener('click', () => settle('replace'));
+  });
+}
+
+/* ---------------- file manager: transfer queue operations ---------------- */
+
+async function fmgrStartTransfer(kind, targetSide) {
+  const srcSide = state.fmgr.activePane;
+  const srcPane = fmgrPane(srcSide);
+  const names = srcPane.selected.slice();
+  if (!names.length) return toast('Tick what to transfer first.', 'warn');
+  const destPane = fmgrPane(targetSide);
+  if (!destPane.path) return toast('The destination pane has no folder open.', 'bad');
+
+  for (const name of names) {
+    const id = `tf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    state.fmgr.transfers.push({
+      id,
+      name,
+      source: absolutePath(srcPane.path, name),
+      dest: absolutePath(destPane.path, name),
+      direction: targetSide === 'right' ? 'upload' : 'download',
+      active: false,
+      done: false,
+      error: null,
+      total: 0,
+      transferred: 0,
+      speed: '',
+    });
+  }
+  state.fmgr.transfersOpen = true;
+  renderMain();
+  toast(`Queued ${names.length} entr${names.length === 1 ? 'y' : 'ies'} for ${targetSide === 'right' ? 'copy' : 'move'}.`, 'ok');
+  return undefined;
+}
+
+async function fmgrExecuteTransfers() {
+  const server = selectedServer();
+  if (!server) return;
+  const queue = state.fmgr.transfers.filter((t) => !t.done && !t.error);
+  for (const t of queue) {
+    t.active = true;
+    renderMain();
+    const result = await api.serverFilesCopy(server.id, [t.source], fmgrPane('right').path);
+    t.active = false;
+    t.done = result.ok;
+    t.error = result.ok ? null : result.error || 'Transfer failed';
+    renderMain();
+    if (!result.ok) toast(`Transfer failed for ${t.name}: ${t.error}`, 'bad');
+  }
+  return undefined;
+}
+
+/* ---------------- file manager: keyboard shortcuts ---------------- */
+
+function handleFmgrKeyboard(event) {
+  const server = selectedServer();
+  if (!server || state.serverTab !== 'files') return;
+  const active = state.fmgr.activePane;
+  const pane = fmgrPane(active);
+  const names = pane.selected.slice();
+
+  // Don't intercept when typing in an input.
+  if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA' || event.target.isContentEditable) {
+    if (event.key === 'Escape') {
+      event.target.blur();
+    }
+    return;
+  }
+
+  switch (event.key) {
+    case 'F2':
+      event.preventDefault();
+      if (names.length === 1) return onServerAction('fmgr-rename', { dataset: { pane: active } });
+      return toast('Select exactly one entry to rename.', 'warn');
+
+    case 'Delete':
+    case 'Backspace':
+      if (event.key === 'Backspace' && (event.altKey || event.metaKey)) { event.preventDefault(); return onServerAction('fmgr-up', { dataset: { pane: active } }); }
+      if (event.key === 'Backspace' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        // Backspace: go up one level (common in file managers).
+        event.preventDefault();
+        return onServerAction('fmgr-up', { dataset: { pane: active } });
+      }
+      event.preventDefault();
+      if (names.length) return onServerAction('fmgr-delete', { dataset: { pane: active } });
+      return;
+
+    case 'c':
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        if (names.length) {
+          // Copy to clipboard: copy paths.
+          const copyText = names.map((n) => absolutePath(pane.path, n)).join('\n');
+          api.copy(copyText).catch(() => {});
+          toast(`Copied ${names.length} path${names.length === 1 ? '' : 's'} to clipboard.`, 'ok');
+        }
+        return;
+      }
+      break;
+
+    case 'v':
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        return onServerAction('fmgr-paste', { dataset: { pane: active } });
+      }
+      break;
+
+    case 'x':
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        if (names.length) {
+          state.fmgr.cutBuffer = { side: active, names: names.slice() };
+          toast(`Cut ${names.length} entr${names.length === 1 ? 'y' : 'ies'} — paste into another pane.`, 'ok');
+          pane.selected = [];
+          renderMain();
+        }
+        return;
+      }
+      break;
+
+    case 'a':
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        return onServerAction('fmgr-select-all', { dataset: { pane: active } });
+      }
+      break;
+
+    case 'n':
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        return onServerAction('fmgr-new-folder', { dataset: { pane: active } });
+      }
+      break;
+
+    case 'l':
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        state.fmgr.pathEdit = active;
+        renderMain();
+        return undefined;
+      }
+      break;
+
+    case 'F5':
+      event.preventDefault();
+      return onServerAction('fmgr-refresh', { dataset: { pane: active } });
+
+    case 'Enter':
+      if (names.length === 1) {
+        const entry = pane.entries.find((e) => e.name === names[0]);
+        if (entry) return onServerAction('fmgr-open', { dataset: { pane: active, name: entry.name } });
+      }
+      break;
+
+    case 'Escape':
+      state.fmgr.contextTarget = null;
+      state.fmgr.pathEdit = null;
+      state.fmgr.propsOpen = false;
+      state.fmgr.editorOpen = false;
+      state.fmgr.previewOpen = false;
+      hideFmgrContextMenu();
+      renderMain();
+      return;
+
+    case 'Tab':
+      // One pane means there is nothing to switch to: let Tab move focus.
+      if (state.fmgr.singlePane) break;
+      state.fmgr.activePane = active === 'left' ? 'right' : 'left';
+      event.preventDefault();
+      renderMain();
+      return;
+
+    case 'ArrowLeft':
+    case 'ArrowRight':
+    case 'ArrowUp':
+    case 'ArrowDown':
+      // Let the grid navigation happen naturally; we handle pane switching via Tab.
+      break;
+  }
+}
+
+/* ---------------- file manager body ---------------- */
+
+function serverFilesBody(server) {
+  return `
+    ${fmgrPanesWrapper()}
+    ${fmgrPropsPanel()}
+    ${fmgrEditorPanel()}
+    ${fmgrPreviewPanel()}
+  `;
 }
 
 /** SMART says three useful things, "no idea" and "cannot ask" — none of them mean healthy. */
@@ -4676,16 +5788,98 @@ function wireServerInputs() {
     });
   }
 
+  // File manager address bar: the input only exists while it is being edited.
   ['left', 'right'].forEach((side) => {
-    const input = els.main.querySelector(`#pane-path-${side}`);
+    const input = els.main.querySelector(`#fmgr-path-${side}`);
     if (!input) return;
+    input.focus();
+    input.select();
     input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        state.fmgr.pathEdit = null;
+        renderMain();
+        return;
+      }
       if (event.key !== 'Enter') return;
       const value = input.value.trim();
       const server = selectedServer();
-      if (value && server) openServerPane(server, side, value);
+      if (value && server) onServerAction('fmgr-go', { dataset: { pane: side } });
     });
   });
+
+  const sortSelect = els.main.querySelector('#fmgr-sort');
+  if (sortSelect) {
+    sortSelect.addEventListener('change', () => {
+      state.fmgr.sortBy = sortSelect.value;
+      renderMain();
+    });
+  }
+
+  // Recent locations and bookmarks are plain selects: one pick, one navigation.
+  ['fmgr-recent', 'fmgr-bookmarks'].forEach((id) => {
+    const select = els.main.querySelector(`#${id}`);
+    if (!select) return;
+    select.addEventListener('change', () => {
+      const path = select.value;
+      select.value = '';
+      const server = selectedServer();
+      if (path && server) openServerPane(server, state.fmgr.activePane, path);
+    });
+  });
+
+  // File manager filter: the pane is rebuilt on every keystroke, so the caret
+  // is put back where it was instead of the field losing focus.
+  const fmgrFilter = els.main.querySelector('#fmgr-filter');
+  if (fmgrFilter) {
+    fmgrFilter.addEventListener('input', () => {
+      state.fmgr.filter = fmgrFilter.value;
+      const caret = fmgrFilter.selectionStart;
+      renderMain();
+      const again = els.main.querySelector('#fmgr-filter');
+      if (again) {
+        again.focus();
+        again.setSelectionRange(caret, caret);
+      }
+    });
+  }
+
+  // File manager editor textarea: track dirty state.
+  const editorTa = els.main.querySelector('#fmgr-editor-textarea');
+  if (editorTa && state.fmgr.editor) {
+    editorTa.addEventListener('input', () => {
+      if (state.fmgr.editor) {
+        state.fmgr.editor.text = editorTa.value;
+        state.fmgr.editor.dirty = editorTa.value !== state.fmgr.editor.savedText;
+        renderMain();
+      }
+    });
+    editorTa.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        editorTa.blur();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+        event.preventDefault();
+        onServerAction('fmgr-editor-save', {});
+      }
+    });
+  }
+
+  // File manager permission toggle buttons.
+  els.main.querySelectorAll('[data-fact="fmgr-perm-toggle"]').forEach((node) => {
+    node.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-bit]');
+      if (!btn) return;
+      onServerAction('fmgr-perm-toggle', btn);
+    });
+  });
+
+  // File manager chmod/chown apply buttons.
+  const chmodApply = els.main.querySelector('[data-fact="fmgr-chmod-apply"]');
+  if (chmodApply) chmodApply.addEventListener('click', () => onServerAction('fmgr-chmod-apply', chmodApply));
+  const chownApply = els.main.querySelector('[data-fact="fmgr-chown-apply"]');
+  if (chownApply) chownApply.addEventListener('click', () => onServerAction('fmgr-chown-apply', chownApply));
 
   const netplanFile = els.main.querySelector('#netplan-file');
   if (netplanFile) {
@@ -4729,6 +5923,7 @@ function wireServerInputs() {
       state.console.sudo = sudo.checked;
     });
   }
+
 }
 
 async function runConsoleCommand() {
@@ -4806,46 +6001,417 @@ const SERVER_ACTIONS = {
     renderMain();
     return undefined;
   },
-  'files-refresh': async ({ server }) => {
-    await loadServerFiles(server);
+  /* ---- file manager navigation (delegated via data-fact) ---- */
+
+  'fmgr-back': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const prev = pane.backStack.pop();
+    if (!prev) return undefined;
+    pane.forwardStack = [pane.path, ...pane.forwardStack].slice(0, 50);
+    await openServerPane(selectedServer(), side, prev, false);
     return undefined;
   },
-  'files-refresh-pane': (ctx) => runAction('files-enter', ctx),
-  'files-up': (ctx) => runAction('files-enter', ctx),
-  'files-enter': async ({ server, trigger, act }) => {
+  'fmgr-forward': async ({ trigger }) => {
     const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-    const pane = state.serverFiles[side];
-    if (act === 'files-refresh-pane') return openServerPane(server, side, pane.path);
-    if (act === 'files-up') return openServerPane(server, side, pane.parent || pane.path);
-    return openServerPane(server, side, absolutePath(pane.path, trigger.dataset.name));
+    const pane = fmgrPane(side);
+    const next = pane.forwardStack.shift();
+    if (!next) return undefined;
+    pane.backStack.push(pane.path);
+    if (pane.backStack.length > 50) pane.backStack.shift();
+    await openServerPane(selectedServer(), side, next, false);
+    return undefined;
   },
-  'files-select': async ({ trigger }) => {
+  'fmgr-up': async ({ trigger }) => {
     const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-    const pane = state.serverFiles[side];
-    const name = trigger.dataset.name;
-    pane.selected = pane.selected.includes(name)
-      ? pane.selected.filter((item) => item !== name)
-      : [...pane.selected, name];
+    const pane = fmgrPane(side);
+    const target = pane.parent && pane.parent !== pane.path ? pane.parent : '/';
+    return openServerPane(selectedServer(), side, target);
+  },
+  'fmgr-home': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const server = selectedServer();
+    return openServerPane(server, side, `/home/${server.user || ''}`);
+  },
+  'fmgr-refresh-pane': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    return openServerPane(selectedServer(), side, pane.path);
+  },
+  'fmgr-go': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const input = els.main.querySelector(`#fmgr-path-${side}`);
+    const value = (input && input.value || '').trim();
+    if (!value) return toast('Type a path first.', 'bad');
+    state.fmgr.pathEdit = null;
+    return openServerPane(selectedServer(), side, value);
+  },
+  'fmgr-crumb': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    return openServerPane(selectedServer(), side, trigger.dataset.path);
+  },
+  'fmgr-set-active': async ({ trigger }) => {
+    state.fmgr.activePane = trigger.dataset.pane === 'right' ? 'right' : 'left';
     renderMain();
     return undefined;
   },
-  'files-mkdir': async ({ server, trigger }) => {
+  'fmgr-sort': async ({ trigger }) => {
+    state.fmgr.sortBy = trigger.dataset.sort;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-sort-dir': async () => {
+    state.fmgr.sortDir = state.fmgr.sortDir === 'asc' ? 'desc' : 'asc';
+    renderMain();
+    return undefined;
+  },
+  'fmgr-toggle-hidden': async () => {
+    state.fmgr.hiddenFiles = !state.fmgr.hiddenFiles;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-toggle-pane-mode': async () => {
+    state.fmgr.singlePane = !state.fmgr.singlePane;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-select': async ({ trigger }) => {
     const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-    const pane = state.serverFiles[side];
+    const pane = fmgrPane(side);
+    const name = trigger.dataset.name;
+    state.fmgr.activePane = side;
+    state.fmgr.anchor = { side, name };
+    pane.selected = pane.selected.includes(name)
+      ? pane.selected.filter((item) => item !== name)
+      : [...pane.selected, name];
+    fmgrRenderKeepingScroll(side);
+    return undefined;
+  },
+  'fmgr-select-all': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const sorted = fmgrSortedEntries(
+      pane.entries,
+      state.fmgr.hiddenFiles,
+      state.fmgr.sortBy,
+      state.fmgr.sortDir,
+    );
+    const filtered = state.fmgr.filter
+      ? sorted.filter((e) => e.name.toLowerCase().includes(state.fmgr.filter.toLowerCase()))
+      : sorted;
+    const names = filtered.map((e) => e.name);
+    const allSelected = names.every((n) => pane.selected.includes(n));
+    pane.selected = allSelected ? [] : names;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-enter': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    return openServerPane(selectedServer(), side, absolutePath(fmgrPane(side).path, trigger.dataset.name));
+  },
+  'fmgr-open': async ({ trigger, act }) => {
+    if (act === 'fmgr-enter') return runAction('fmgr-enter', { trigger });
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const entry = pane.entries.find((e) => e.name === trigger.dataset.name);
+    if (!entry) return undefined;
+    if (entry.kind === 'dir') return runAction('fmgr-enter', { trigger });
+    return openFileInEditor(selectedServer(), side, entry);
+  },
+  'fmgr-path-edit': async ({ trigger }) => {
+    state.fmgr.pathEdit = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    renderMain();
+    return undefined;
+  },
+  'fmgr-path-cancel': async () => {
+    state.fmgr.pathEdit = null;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-bookmark-toggle': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const path = fmgrPane(side).path;
+    if (!path) return toast('Open a folder first.', 'bad');
+    const added = fmgrBookmarkToggle(path);
+    renderMain();
+    toast(added ? `Bookmarked ${path}.` : `Removed ${path} from bookmarks.`, 'ok');
+    return undefined;
+  },
+  'fmgr-clear-selection': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    fmgrPane(side).selected = [];
+    renderMain();
+    return undefined;
+  },
+  'fmgr-clear-filter': async () => {
+    state.fmgr.filter = '';
+    renderMain();
+    return undefined;
+  },
+  'fmgr-row-menu': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const name = trigger.dataset.name;
+    const entry = pane.entries.find((item) => item.name === name);
+    if (!entry) return undefined;
+    const box = trigger.getBoundingClientRect();
+    if (!pane.selected.includes(name)) {
+      pane.selected = [name];
+      state.fmgr.activePane = side;
+      renderMain();
+    }
+    fmgrShowContextMenu(side, name, entry, box.left, box.bottom + 4);
+    return undefined;
+  },
+  'fmgr-new-folder': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    if (!pane.path) return toast('Open a folder first.', 'bad');
     return formModal({
       title: `New folder in ${pane.path}`,
       description: 'mkdir in that folder on the server.',
       fields: [{ id: 'name', label: 'Folder name', placeholder: 'backup' }],
       confirm: 'Create',
       onConfirm: async (values) => {
-        const result = await api.serverFilesMkdir(server.id, pane.path, values.name);
-        return { ...result, message: `Created ${values.name}.` };
+        const result = await api.serverFilesMkdir(selectedServer().id, pane.path, values.name);
+        if (!result.ok) return toast(result.error, 'bad');
+        toast(`Created ${values.name}.`, 'ok');
+        await openServerPane(selectedServer(), side, pane.path);
+        return undefined;
       },
     });
   },
-  'files-rename': async ({ server, trigger }) => {
+  'fmgr-new-file': async ({ trigger }) => {
     const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-    const pane = state.serverFiles[side];
+    const pane = fmgrPane(side);
+    if (!pane.path) return toast('Open a folder first.', 'bad');
+    return formModal({
+      title: `New file in ${pane.path}`,
+      description: 'Create an empty file on the server.',
+      fields: [{ id: 'name', label: 'File name', placeholder: 'notes.txt' }],
+      confirm: 'Create',
+      onConfirm: async (values) => {
+        const name = values.name.trim();
+        if (!name || name.includes('/') || name.includes('\\')) return toast('Invalid file name.', 'bad');
+        const result = await api.serverFilesMkdir(selectedServer().id, pane.path, name);
+        // serverFilesMkdir creates a directory; for a file we touch it via ssh.
+        const filePath = absolutePath(pane.path, name);
+        const touch = await api.serverFiles(selectedServer().id, filePath);
+        // If it already exists as a dir, fail.
+        if (touch.ok && touch.entries) return toast(`A folder named ${name} already exists.`, 'bad');
+        const sshResult = await api.serverRun(selectedServer().id, `touch -- ${selectedServer().ssh && selectedServer().ssh.shellQuote ? selectedServer().ssh.shellQuote(filePath) : filePath}`);
+        if (!sshResult || sshResult.ok === false) return toast('Could not create the file.', 'bad');
+        toast(`Created ${name}.`, 'ok');
+        await openServerPane(selectedServer(), side, pane.path);
+        return undefined;
+      },
+    });
+  },
+  'fmgr-upload': async () => {
+    const side = state.fmgr.activePane;
+    const pane = fmgrPane(side);
+    if (!pane.path) return toast('Open a folder first.', 'bad');
+    const server = selectedServer();
+    if (!server) return toast('No server selected.', 'bad');
+    // The row is created before the picker opens so the panel already exists
+    // when the main process reports what was chosen.
+    const id = `tf-up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    state.fmgr.transfers.push({
+      id,
+      name: 'Choosing what to upload…',
+      source: 'This computer',
+      dest: pane.path,
+      direction: 'upload',
+      active: true,
+      done: false,
+      error: null,
+      itemsTotal: 0,
+      itemsDone: 0,
+      bytesTotal: 0,
+      bytesDone: 0,
+      speed: '',
+      // scp runs to completion or fails: there is nothing to pause, and a
+      // cancelled picker never started one, so neither button is offered.
+      cancellable: false,
+      retriable: false,
+    });
+    state.fmgr.uploadId = id;
+    state.fmgr.transfersOpen = true;
+    renderMain();
+
+    // Upload opens the native picker in the main process and scp's the chosen
+    // items into the active pane's folder on this server.
+    const result = await api.serverFilesUpload(server.id, pane.path);
+    const row = state.fmgr.transfers.find((entry) => entry.id === id) || null;
+
+    if (result.canceled) {
+      if (row) {
+        row.active = false;
+        row.done = true;
+        row.error = 'Nothing was chosen.';
+        row.name = 'Upload cancelled';
+      }
+      state.fmgr.uploadId = null;
+      renderMain();
+      return undefined;
+    }
+
+    if (row) {
+      row.active = false;
+      row.done = true;
+      row.error = result.ok ? null : result.error || 'Upload failed';
+      if (result.ok) {
+        row.itemsDone = row.itemsTotal;
+        row.bytesDone = row.bytesTotal;
+        row.name = `Uploaded ${result.uploaded.length} item${result.uploaded.length === 1 ? '' : 's'}`;
+      }
+    }
+    state.fmgr.uploadId = null;
+
+    if (!result.ok) {
+      toast(result.error || 'Upload failed.', 'bad');
+      renderMain();
+      return undefined;
+    }
+    if (result.uploaded && result.uploaded.length) {
+      toast(`Uploaded ${result.uploaded.length} item${result.uploaded.length === 1 ? '' : 's'} to ${pane.path || '/'}.`, 'ok');
+    }
+    renderMain();
+    // Refresh the pane in place: reloading the folder it is already in must not
+    // add a history entry that goes straight back to the same folder.
+    return openServerPane(server, side, pane.path, false);
+  },
+  'fmgr-download': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const names = pane.selected.slice();
+    if (!names.length) return toast('Tick what to download first.', 'warn');
+    const server = selectedServer();
+    for (const name of names) {
+      const result = await api.serverFilesDownload(server.id, absolutePath(pane.path, name));
+      if (!result.ok) return toast(result.error || `Download failed for ${name}.`, 'bad');
+    }
+    toast(`Downloaded ${names.length} file${names.length === 1 ? '' : 's'}.`, 'ok');
+    return undefined;
+  },
+  'fmgr-compress': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const names = pane.selected.slice();
+    if (!names.length) return toast('Tick what to compress first.', 'warn');
+    return formModal({
+      title: 'Compress to archive',
+      description: 'tar -czf on the server.',
+      fields: [
+        { id: 'archive', label: 'Archive name', value: 'archive.tar.gz', placeholder: 'archive.tar.gz' },
+      ],
+      confirm: 'Compress',
+      onConfirm: async (values) => {
+        const archiveName = values.archive.trim() || 'archive.tar.gz';
+        if (!archiveName.endsWith('.tar.gz') && !archiveName.endsWith('.tgz')) {
+          return toast('Use a .tar.gz or .tgz name.', 'bad');
+        }
+        const paths = names.map((n) => absolutePath(pane.path, n));
+        const result = await api.serverFilesCompress(selectedServer().id, paths, archiveName);
+        if (!result.ok) return toast(result.error, 'bad');
+        toast(`Compressed ${result.count} entr${result.count === 1 ? 'y' : 'ies'} to ${result.archive}.`, 'ok');
+        await openServerPane(selectedServer(), side, pane.path);
+        return undefined;
+      },
+    });
+  },
+  'fmgr-extract': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    if (!pane.path) return toast('Open a folder first.', 'bad');
+    const suggested = trigger.dataset.name ? absolutePath(pane.path, trigger.dataset.name) : '';
+    return formModal({
+      title: 'Extract archive',
+      description: 'tar -xzf on the server into a destination folder.',
+      fields: [
+        { id: 'archive', label: 'Archive path', value: suggested, placeholder: '/path/to/archive.tar.gz', hint: 'Absolute path on the server' },
+        { id: 'dest', label: 'Destination folder', value: pane.path, placeholder: '/destination', hint: 'Absolute path on the server' },
+      ],
+      confirm: 'Extract',
+      onConfirm: async (values) => {
+        const archive = values.archive.trim();
+        const dest = values.dest.trim() || pane.path;
+        if (!archive) return toast('Archive path is required.', 'bad');
+        const result = await api.serverFilesExtract(selectedServer().id, archive, dest);
+        if (!result.ok) return toast(result.error, 'bad');
+        toast(`Extracted ${result.archive} to ${result.extractedTo}.`, 'ok');
+        if (archive.startsWith(pane.path)) await openServerPane(selectedServer(), side, pane.path);
+        return undefined;
+      },
+    });
+  },
+  'fmgr-delete': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const names = pane.selected.slice();
+    if (!names.length) return toast('Tick what to delete first.', 'warn');
+    const dialog = modal({
+      title: `Delete ${names.length} entr${names.length === 1 ? 'y' : 'ies'}?`,
+      description: `rm -rf inside ${pane.path} on the server. This cannot be undone.`,
+      body: `<ul class="busy ml-18">${names.map((name) => `<li class="mono">${esc(name)}</li>`).join('')}</ul>`,
+      footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-fmgr-delete">Delete</button>',
+    });
+    dialog.querySelector('[data-close]').addEventListener('click', closeModal);
+    dialog.querySelector('#do-fmgr-delete').addEventListener('click', async () => {
+      closeModal();
+      const result = await api.serverFilesDelete(
+        selectedServer().id,
+        names.map((name) => absolutePath(pane.path, name)),
+      );
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Deleted ${names.length} entr${names.length === 1 ? 'y' : 'ies'}.`, 'ok');
+      await openServerPane(selectedServer(), side, pane.path);
+      return undefined;
+    });
+    return undefined;
+  },
+  'fmgr-delete-pane': async ({ trigger }) => {
+    return runAction('fmgr-delete', { trigger });
+  },
+  'fmgr-copy': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    return runAction('fmgr-move', { trigger, act: 'fmgr-copy' });
+  },
+  'fmgr-move': async ({ server, trigger, act }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const other = fmgrPane(side === 'left' ? 'right' : 'left');
+    const names = pane.selected.slice();
+    if (!names.length) return toast('Tick what to copy or move first.', 'warn');
+    if (!other.path) return toast('The other pane has no folder open yet.', 'bad');
+
+    const verbLabel = act === 'fmgr-copy' ? 'Copied' : 'Moved';
+    const method = act === 'fmgr-copy' ? api.serverFilesCopy : api.serverFilesMove;
+    const conflicts = names.filter((name) => other.entries.some((entry) => entry.name === name));
+
+    // With one pane the destination is out of sight, and a name that already
+    // exists there is about to be overwritten. Both get said out loud first.
+    let toRun = names;
+    if (state.fmgr.singlePane || conflicts.length) {
+      const choice = await fmgrConfirmTransfer({ act, names, source: pane.path, dest: other.path, conflicts });
+      if (!choice || choice === 'cancel') return undefined;
+      if (choice === 'skip') {
+        toRun = names.filter((name) => !conflicts.includes(name));
+        if (!toRun.length) return toast('Nothing to transfer — every item already exists there.', 'warn');
+      }
+    }
+
+    const paths = toRun.map((name) => absolutePath(pane.path, name));
+    const result = await method(server.id, paths, other.path);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`${verbLabel} ${toRun.length} entr${toRun.length === 1 ? 'y' : 'ies'} to ${other.path}.`, 'ok');
+    await openServerPane(server, side, pane.path);
+    await openServerPane(server, side === 'left' ? 'right' : 'left', other.path);
+    return undefined;
+  },
+  'fmgr-rename': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
     const name = pane.selected[0];
     if (!name) return toast('Tick exactly one entry to rename it.', 'warn');
     return formModal({
@@ -4854,19 +6420,303 @@ const SERVER_ACTIONS = {
       fields: [{ id: 'name', label: 'New name', value: name }],
       confirm: 'Rename',
       onConfirm: async (values) => {
-        const result = await api.serverFilesRename(server.id, absolutePath(pane.path, name), values.name);
-        return { ...result, message: `Renamed ${name} to ${values.name}.` };
+        const newName = values.name.trim();
+        if (!newName || newName.includes('/') || newName.includes('\\')) return toast('Invalid name.', 'bad');
+        const result = await api.serverFilesRename(selectedServer().id, absolutePath(pane.path, name), newName);
+        if (!result.ok) return toast(result.error, 'bad');
+        toast(`Renamed ${name} to ${newName}.`, 'ok');
+        await openServerPane(selectedServer(), side, pane.path);
+        return undefined;
       },
     });
   },
+  'fmgr-properties': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const name = trigger.dataset.name || pane.selected[0];
+    const entry = pane.entries.find((e) => e.name === name);
+    if (!entry) return undefined;
+    state.fmgr.contextTarget = { side, name, entry };
+    state.fmgr.contextPath = pane.path;
+    state.fmgr.propsOpen = true;
+    state.fmgr.editorOpen = false;
+    state.fmgr.previewOpen = false;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-duplicate': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const name = trigger.dataset.name;
+    const entry = pane.entries.find((e) => e.name === name);
+    if (!entry) return undefined;
+    if (entry.kind === 'dir') return toast('Duplicating folders is not supported yet.', 'warn');
+    const result = await api.serverFilesCopy(selectedServer().id, [absolutePath(pane.path, name)], pane.path);
+    if (result.ok) {
+      const dupName = `${name}.dup`;
+      await api.serverFilesRename(selectedServer().id, absolutePath(pane.path, name), dupName);
+      toast(`Duplicated ${name} → ${dupName}.`, 'ok');
+    } else {
+      toast(result.error || 'Duplicate failed.', 'bad');
+    }
+    await openServerPane(selectedServer(), side, pane.path);
+    return undefined;
+  },
+  'fmgr-paste': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const cutBuffer = state.fmgr.cutBuffer;
+    if (cutBuffer && cutBuffer.side !== side && cutBuffer.names.length) {
+      // Move from cut buffer.
+      const srcPane = fmgrPane(cutBuffer.side);
+      const dstPane = fmgrPane(side);
+      if (!dstPane.path) return toast('The destination pane has no folder open.', 'bad');
+      const paths = cutBuffer.names.map((n) => absolutePath(srcPane.path, n));
+      const result = await api.serverFilesMove(selectedServer().id, paths, dstPane.path);
+      if (!result.ok) return toast(result.error, 'bad');
+      toast(`Moved ${paths.length} entr${paths.length === 1 ? 'y' : 'ies'}.`, 'ok');
+      state.fmgr.cutBuffer = null;
+      await openServerPane(selectedServer(), cutBuffer.side, srcPane.path);
+      await openServerPane(selectedServer(), side, dstPane.path);
+      return undefined;
+    }
+    return toast('Nothing to paste (use Ctrl+X to cut first, or tick entries and use Copy/Move).', 'warn');
+  },
+  'fmgr-open-embed': async ({ trigger }) => {
+    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const entry = pane.entries.find((e) => e.name === trigger.dataset.name);
+    if (!entry) return undefined;
+    return openFileInEditor(selectedServer(), side, entry);
+  },
+  'fmgr-editor-save': async () => {
+    const e = state.fmgr.editor;
+    if (!e) return;
+    const server = selectedServer();
+    if (!server) return;
+    const result = await api.serverRun(server.id, `cat > ${server.ssh.shellQuote(e.path)} <<'EOF'\n${e.text}\nEOF`);
+    if (!result || result.ok === false) return toast('Could not save file.', 'bad');
+    e.dirty = false;
+    e.savedText = e.text;
+    toast(`Saved ${e.name}.`, 'ok');
+    renderMain();
+    return undefined;
+  },
+  'fmgr-editor-save-as': async () => {
+    const e = state.fmgr.editor;
+    if (!e) return;
+    const pane = fmgrPane(e.side);
+    return formModal({
+      title: 'Save As…',
+      description: 'Save with a new name in the current pane folder.',
+      fields: [{ id: 'name', label: 'File name', value: e.name, placeholder: 'new-name.txt' }],
+      confirm: 'Save As',
+      onConfirm: async (values) => {
+        const newName = values.name.trim();
+        if (!newName || newName.includes('/') || newName.includes('\\')) return toast('Invalid name.', 'bad');
+        const destPath = absolutePath(pane.path, newName);
+        const result = await api.serverRun(selectedServer().id, `cat > ${selectedServer().ssh.shellQuote(destPath)} <<'EOF'\n${e.text}\nEOF`);
+        if (!result || result.ok === false) return toast('Could not save file.', 'bad');
+        e.path = destPath;
+        e.name = newName;
+        e.dirty = false;
+        e.savedText = e.text;
+        toast(`Saved as ${newName}.`, 'ok');
+        renderMain();
+        return undefined;
+      },
+    });
+  },
+  'fmgr-editor-close': async () => {
+    state.fmgr.editorOpen = false;
+    state.fmgr.editor = null;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-preview-edit': async () => {
+    const p = state.fmgr.preview;
+    if (!p) return;
+    state.fmgr.previewOpen = false;
+    state.fmgr.editorOpen = true;
+    state.fmgr.editor = {
+      serverId: p.serverId,
+      side: p.side,
+      path: p.path,
+      name: p.name,
+      mode: 'edit',
+      text: p.text || '',
+      size: p.size,
+      modeBits: p.modeBits,
+      owner: p.owner,
+      group: p.group,
+      mtime: p.mtime,
+      linkTarget: p.linkTarget,
+      dirty: false,
+      savedText: p.text || '',
+    };
+    renderMain();
+    return undefined;
+  },
+  'fmgr-preview-close': async () => {
+    state.fmgr.previewOpen = false;
+    state.fmgr.preview = null;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-open-from-props': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const pane = fmgrPane(t.side);
+    const entry = pane.entries.find((e) => e.name === t.name);
+    if (!entry) return;
+    if (entry.kind === 'dir') return onServerAction('fmgr-enter', { trigger });
+    return openFileInEditor(selectedServer(), t.side, entry);
+  },
+  'fmgr-edit-from-props': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const pane = fmgrPane(t.side);
+    const entry = pane.entries.find((e) => e.name === t.name);
+    if (!entry) return;
+    return openFileInEditor(selectedServer(), t.side, entry);
+  },
+  'fmgr-copy-from-props': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const pane = fmgrPane(t.side);
+    pane.selected = [t.name];
+    state.fmgr.contextTarget = null;
+    state.fmgr.propsOpen = false;
+    renderMain();
+    return onServerAction('fmgr-copy', { dataset: { pane: t.side } });
+  },
+  'fmgr-download-from-props': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const pane = fmgrPane(t.side);
+    return onServerAction('fmgr-download', { dataset: { pane: t.side, name: t.name } });
+  },
+  'fmgr-delete-from-props': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const pane = fmgrPane(t.side);
+    pane.selected = [t.name];
+    state.fmgr.contextTarget = null;
+    state.fmgr.propsOpen = false;
+    renderMain();
+    return onServerAction('fmgr-delete', { dataset: { pane: t.side } });
+  },
+  'fmgr-perm-toggle': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const entry = t.entry;
+    const mode = entry.mode || '---------';
+    const whoIndex = { owner: 0, group: 3, other: 6 }[trigger.dataset.who];
+    if (whoIndex == null) return;
+    const bitIndex = { r: 1, w: 2, x: 3 }[trigger.dataset.bit];
+    if (bitIndex == null) return;
+    const arr = mode.split('');
+    const idx = whoIndex + bitIndex - 1;
+    arr[idx] = arr[idx] === '-' ? (trigger.dataset.bit === 'x' && whoIndex === 0 ? 'x' : trigger.dataset.bit === 'w' ? 'w' : 'r')
+      : '-';
+    // Fix: compute correctly.
+    const perms = ['r', 'w', 'x'];
+    const bits = [4, 2, 1];
+    let newMode = '';
+    for (let w = 0; w < 3; w++) {
+      let val = 0;
+      for (let b = 0; b < 3; b++) {
+        if (arr[whoIndex + b] !== '-') val += bits[b];
+      }
+      newMode += val.toString(8);
+    }
+    state.fmgr.contextTarget.entry.mode = newMode;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-chmod-apply': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const entry = t.entry;
+    const mode = entry.mode || '---------';
+    const octal = fmgrOctalFromMode(mode);
+    if (!/^[0-7]{3,4}$/.test(octal)) return toast('Invalid permissions.', 'bad');
+    const recursive = els.main.querySelector('#fmgr-chmod-recursive')?.checked || false;
+    const pane = fmgrPane(t.side);
+    const path = absolutePath(pane.path, t.name);
+    const result = recursive
+      ? await api.serverFilesChmod(selectedServer().id, path, octal)
+      : await api.serverFilesChmod(selectedServer().id, path, octal);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`chmod ${octal} ${recursive ? 'recursively' : ''} on ${t.name}.`, 'ok');
+    await openServerPane(selectedServer(), t.side, pane.path);
+    state.fmgr.contextTarget = null;
+    state.fmgr.propsOpen = false;
+    return undefined;
+  },
+  'fmgr-chown-apply': async ({ trigger }) => {
+    const t = state.fmgr.contextTarget;
+    if (!t) return;
+    const owner = els.main.querySelector('#fmgr-chown-owner')?.value.trim() || undefined;
+    const group = els.main.querySelector('#fmgr-chown-group')?.value.trim() || undefined;
+    if (!owner && !group) return toast('Provide an owner or a group.', 'bad');
+    const pane = fmgrPane(t.side);
+    const path = absolutePath(pane.path, t.name);
+    const result = await api.serverFilesChown(selectedServer().id, path, owner, group);
+    if (!result.ok) return toast(result.error, 'bad');
+    toast(`chown ${owner || group ? `${owner || ''}:${group || ''}` : '…'} on ${t.name}.`, 'ok');
+    await openServerPane(selectedServer(), t.side, pane.path);
+    state.fmgr.contextTarget = null;
+    state.fmgr.propsOpen = false;
+    return undefined;
+  },
+  'fmgr-cancel-tf': async ({ trigger }) => {
+    const id = trigger.dataset.tfId;
+    const tf = state.fmgr.transfers.find((t) => t.id === id);
+    if (tf) {
+      tf.error = 'Cancelled';
+      tf.done = true;
+      tf.active = false;
+    }
+    renderMain();
+    return undefined;
+  },
+  'fmgr-retry-tf': async ({ trigger }) => {
+    const id = trigger.dataset.tfId;
+    const tf = state.fmgr.transfers.find((t) => t.id === id);
+    if (!tf) return;
+    tf.done = false;
+    tf.error = null;
+    tf.active = true;
+    renderMain();
+    const server = selectedServer();
+    const result = await api.serverFilesCopy(server.id, [tf.source], fmgrPane('right').path);
+    tf.active = false;
+    tf.done = result.ok;
+    tf.error = result.ok ? null : result.error || 'Retry failed';
+    renderMain();
+    if (!result.ok) toast(`Retry failed for ${tf.name}: ${tf.error}`, 'bad');
+    return undefined;
+  },
+  'fmgr-close-transfers': async () => {
+    state.fmgr.transfersOpen = false;
+    renderMain();
+    return undefined;
+  },
+  'fmgr-refresh': async ({ server }) => {
+    await loadServerFiles(server);
+    return undefined;
+  },
+  // The project-files panel (old tab) still routes some actions through here.
+  // Keep a minimal compatibility set so callers that dispatch by name do not
+  // hit an unhandled action.
   'files-delete': async ({ server, trigger }) => {
     const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-    const pane = state.serverFiles[side];
-    const names = pane.selected.slice();
+    const pane = state.fmgr.panes[side];
+    const names = (pane && pane.selected) || [];
     if (!names.length) return toast('Tick what to delete first.', 'warn');
     const dialog = modal({
       title: `Delete ${names.length} entr${names.length === 1 ? 'y' : 'ies'}?`,
-      description: `rm -rf inside ${pane.path} on the server. This cannot be undone.`,
+      description: `Delete inside ${pane && pane.path ? pane.path : 'the current folder'} on the server. This cannot be undone.`,
       body: `<ul class="busy ml-18">${names.map((name) => `<li class="mono">${esc(name)}</li>`).join('')}</ul>`,
       footer: '<button class="btn" data-close>Cancel</button><button class="btn danger" id="do-files-delete">Delete</button>',
     });
@@ -4874,36 +6724,14 @@ const SERVER_ACTIONS = {
     dialog.querySelector('#do-files-delete').addEventListener('click', async () => {
       closeModal();
       const result = await api.serverFilesDelete(
-        server.id,
+        selectedServer().id,
         names.map((name) => absolutePath(pane.path, name)),
       );
       if (!result.ok) return toast(result.error, 'bad');
       toast(`Deleted ${names.length} entr${names.length === 1 ? 'y' : 'ies'}.`, 'ok');
-      await loadServerFiles(server);
+      await loadServerFiles(selectedServer());
       return undefined;
     });
-    return undefined;
-  },
-  'files-copy': (ctx) => runAction('files-move', ctx),
-  'files-move': async ({ server, trigger, act }) => {
-    const side = trigger.dataset.pane === 'right' ? 'right' : 'left';
-    const pane = state.serverFiles[side];
-    const target = state.serverFiles[side === 'left' ? 'right' : 'left'];
-    const names = pane.selected.slice();
-    if (!names.length) return toast('Tick what to copy or move first.', 'warn');
-    if (!target.path) return toast('The other pane has no folder open yet.', 'bad');
-
-    const paths = names.map((name) => absolutePath(pane.path, name));
-    const result =
-      act === 'files-copy'
-        ? await api.serverFilesCopy(server.id, paths, target.path)
-        : await api.serverFilesMove(server.id, paths, target.path);
-    if (!result.ok) return toast(result.error, 'bad');
-    toast(
-      `${act === 'files-copy' ? 'Copied' : 'Moved'} ${names.length} entr${names.length === 1 ? 'y' : 'ies'} to ${target.path}.`,
-      'ok',
-    );
-    await loadServerFiles(server);
     return undefined;
   },
   'storage-scan': async ({ server }) => {
@@ -5647,9 +7475,6 @@ registerActions(SERVER_ACTIONS);
 async function onServerAction(act, trigger) {
   const server = selectedServer();
   if (!server) return;
-  // Anything an action asks the server belongs to the tab that is open: the
-  // job strip groups by tab from this mark.
-  state.jobTab = state.serverTab;
 
   // One registry for every server action — see src/renderer/actions.js. An
   // unknown name is a no-op, which is what the old switch did as well.
@@ -5912,12 +7737,6 @@ async function boot() {
   wireRovingNav(els.list);
   wireRovingNav(els.serverList);
 
-  // The nav column outlives every repaint, so its section rows are handled by
-  // one listener here instead of one per row.
-  els.serverList.addEventListener('click', (event) => {
-    const section = event.target.closest('[data-stab]');
-    if (section) selectServerTab(section.dataset.stab);
-  });
   // Column edges on any data grid: drag or arrow keys, widths remembered.
   initGridResizing(els.main, { onReset: () => renderMain() });
 
@@ -5927,6 +7746,12 @@ async function boot() {
     state.sidebarCollapsed = !state.sidebarCollapsed;
     applySidebar();
   });
+  wireBrandMark();
+  els.sidebarToggle.addEventListener('click', () => {
+    state.sidebarCollapsed = !state.sidebarCollapsed;
+    applySidebar();
+  });
+  applySidebar();
   applySidebar();
   els.main.addEventListener('click', (event) => {
     // A row is a link to its own drawer; its buttons still do their own thing.
@@ -5945,8 +7770,88 @@ async function boot() {
       onServerAction(serverTrigger.dataset.sact, serverTrigger);
       return;
     }
+    // The pane is rebuilt on every read, so its section rows get one delegated
+    // listener here rather than one each.
+    const section = event.target.closest('[data-stab]');
+    if (section && !section.disabled) {
+      selectServerTab(section.dataset.stab);
+      return;
+    }
+    // A click on a file row selects it. Opening takes a double-click (or Enter,
+    // or the row menu), so a stray click never launches or downloads anything.
+      const fileRowEl = event.target.closest('.fmgr tbody tr[data-name]');
+    if (fileRowEl && !event.target.closest('button, input, a, select, label')) {
+      const side = fileRowEl.dataset.pane === 'right' ? 'right' : 'left';
+      const name = fileRowEl.dataset.name;
+      // Selecting repaints the table, so the row under the cursor is a new
+      // node by the time the second click of a double-click lands. The browser
+      // then restarts its click count and never emits `dblclick`, which is why
+      // a double-clicked folder used to do nothing. Recognise the pair here.
+      const last = state.fmgr.lastRowClick;
+      const isSecond = Boolean(
+        last && last.side === side && last.name === name && Date.now() - last.at < 600 && !event.shiftKey && !event.ctrlKey && !event.metaKey,
+      );
+      fmgrSelectRow(side, name, {
+        additive: event.ctrlKey || event.metaKey,
+        range: event.shiftKey,
+      });
+      state.fmgr.lastRowClick = isSecond ? null : { side, name, at: Date.now() };
+      if (isSecond) fmgrOpenEntry(side, name);
+      return;
+    }
+
+    // Any key released while the menu is open closes it.
+    if (event.key === 'Escape') hideFmgrContextMenu();
     const fileTrigger = event.target.closest('[data-fact]');
-    if (fileTrigger && !fileTrigger.disabled) onFileAction(fileTrigger.dataset.fact, fileTrigger);
+    if (fileTrigger && !fileTrigger.disabled) {
+      // The server file manager keeps its actions in the server registry; the
+      // project Files tab has its own small switch.
+      if (fileTrigger.dataset.fact.startsWith('fmgr-')) onServerAction(fileTrigger.dataset.fact, fileTrigger);
+      else onFileAction(fileTrigger.dataset.fact, fileTrigger);
+      return;
+    }
+    // Clicking anywhere in a pane makes it the active one, so Copy and Move
+    // know which folder they start from.
+    const paneBox = event.target.closest('.fmgr-pane[data-pane]');
+    if (paneBox) {
+      const side = paneBox.dataset.pane === 'right' ? 'right' : 'left';
+      if (state.fmgr.activePane !== side) {
+        state.fmgr.activePane = side;
+        renderMain();
+      }
+    }
+  });
+  // File manager: right-click context menu. Registered once for the life of
+  // the window — the server views are repainted constantly, and a listener per
+  // paint used to leave a stack of menus that could never be closed.
+  els.main.addEventListener('contextmenu', (event) => {
+    if (state.serverTab !== 'files' || state.view === 'settings') return;
+    const row = event.target.closest('.fmgr tbody tr[data-name]');
+    if (!row) return;
+    const side = row.dataset.pane === 'right' ? 'right' : 'left';
+    const pane = fmgrPane(side);
+    const entry = pane.entries.find((item) => item.name === row.dataset.name);
+    if (!entry) return;
+    event.preventDefault();
+    if (!pane.selected.includes(entry.name)) {
+      pane.selected = [entry.name];
+      fmgrRenderKeepingScroll(side);
+    }
+    fmgrShowContextMenu(side, entry.name, entry, event.clientX, event.clientY);
+  });
+
+  // Any click outside the menu, a scroll or a resize closes it.
+  document.addEventListener('mousedown', (event) => {
+    if (fmgrContextMenu && !fmgrContextMenu.contains(event.target)) hideFmgrContextMenu();
+  });
+  document.addEventListener('scroll', () => hideFmgrContextMenu(), true);
+  window.addEventListener('resize', () => hideFmgrContextMenu());
+  window.addEventListener('blur', () => hideFmgrContextMenu());
+
+  // File manager: keyboard shortcuts.
+  els.main.addEventListener('keydown', (event) => {
+    if (state.serverTab !== 'files') return;
+    handleFmgrKeyboard(event);
   });
   els.openRoot.addEventListener('click', async () => {
     // shell.openPath is the supported way to open a folder; a file:// URL is a
@@ -5981,8 +7886,6 @@ async function boot() {
     if (event.key === 'Escape' && !els.panel.hidden) closeModal();
   });
 
-  // The job strip is fed by the main process as each command starts and ends.
-  api.onJob((job) => recordJob(job));
   pingServers();
   window.setInterval(pingServers, 60000);
   window.addEventListener('resize', () => {
@@ -5991,6 +7894,10 @@ async function boot() {
   api.onMenu((target) => {
     if (target === 'settings') openSettings();
   });
+
+  // An upload reports each step from the main process: what was chosen, which
+  // item is in flight, how much has landed, and how it ended.
+  api.onServerUploadProgress((payload) => fmgrApplyUploadProgress(payload));
 
   // Long operations (starting a stack, installing Odoo's base modules) report
   // what they are doing; paint it into whichever progress slot is on screen.
@@ -6018,3 +7925,5 @@ async function boot() {
 }
 
 boot();
+
+window.__dbg = { state, renderMain, fmgrPane, fmgrShowContextMenu };

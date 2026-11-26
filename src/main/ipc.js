@@ -342,6 +342,59 @@ function register(mainWindow) {
   handle('server:filesMove', (_event, payload) =>
     guard(async () => serverFiles.move(serverById(payload && payload.id), payload && payload.paths, payload && payload.target)),
   );
+  handle('server:filesStat', (_event, payload) =>
+    guard(async () => serverFiles.stat(serverById(payload && payload.id), payload && payload.path)),
+  );
+  handle('server:filesChmod', (_event, payload) =>
+    guard(async () => serverFiles.chmod(serverById(payload && payload.id), payload && payload.path, payload && payload.mode)),
+  );
+  handle('server:filesChown', (_event, payload) =>
+    guard(async () => serverFiles.chown(serverById(payload && payload.id), payload && payload.path, payload && payload.owner, payload && payload.group)),
+  );
+  handle('server:filesUpload', (event, payload) =>
+    guard(async () => {
+      const server = serverById(payload && payload.id);
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const chosen = await dialog.showOpenDialog(window, {
+        title: `Upload to ${server.label || server.host}`,
+        defaultPath: os.homedir(),
+        buttonLabel: 'Upload',
+        properties: ['openFile', 'openDirectory', 'multiSelections'],
+      });
+      if (chosen.canceled || !chosen.filePaths.length) return { ok: true, canceled: true };
+      // Every step of the upload goes back to the window that asked for it, so
+      // the transfer panel can show what is queued, what is moving and what is
+      // done. The channel is per-window, so a second window never sees it.
+      const sender = event.sender;
+      const send = (step) => {
+        if (sender.isDestroyed()) return;
+        sender.send('server:filesUploadProgress', step);
+      };
+      send({
+        phase: 'chosen',
+        dir: payload && payload.dir,
+        total: chosen.filePaths.length,
+        names: chosen.filePaths.map((file) => path.basename(file)),
+      });
+      return serverFiles.upload(server, payload && payload.dir, chosen.filePaths, { onProgress: send });
+    }),
+  );
+  handle('server:filesDownload', (event, payload) =>
+    guard(async () => {
+      const server = serverById(payload && payload.id);
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!payload || !payload.path) return { ok: false, error: 'No path.' };
+      const chosen = await dialog.showSaveDialog(window, { title: 'Download file', defaultPath: String(path.basename(payload.path || '')) });
+      if (chosen.canceled || !chosen.filePath) return { ok: true, canceled: true };
+      return serverFiles.downloadFile(server, payload.path, chosen.filePath);
+    }),
+  );
+  handle('server:filesCompress', (_event, payload) =>
+    guard(async () => serverFiles.compress(serverById(payload && payload.id), payload && payload.paths, payload && payload.archivePath)),
+  );
+  handle('server:filesExtract', (_event, payload) =>
+    guard(async () => serverFiles.extract(serverById(payload && payload.id), payload && payload.archivePath, payload && payload.targetDir)),
+  );
 
   // The terminal streams the other way: output arrives as webContents events,
   // keyed by session id, so a second tab cannot read the first one's shell.
@@ -876,6 +929,37 @@ function register(mainWindow) {
     }),
   );
 
+  handle('files:download', (_event, payload) =>
+    guard(async () => {
+      const { name, path: relative } = payload || {};
+      const project = projects.get(name);
+      if (project.kind !== 'remote') return { ok: false, error: 'Only an application that runs on a server has remote files.' };
+      const chosen = await dialog.showSaveDialog(mainWindow, { title: 'Download file', defaultPath: String(path.basename(relative || '')) });
+      if (chosen.canceled || !chosen.filePath) return { ok: true, canceled: true };
+      return files.downloadFile(project, relative, chosen.filePath);
+    }),
+  );
+
+  handle('files:compress', (_event, payload) =>
+    guard(async () => {
+      const { name, paths, archiveName } = payload || {};
+      const project = projects.get(name);
+      if (project.kind !== 'remote') return { ok: false, error: 'Only an application that runs on a server has remote files.' };
+      if (!paths || !paths.length) return { ok: false, error: 'Pick entries to compress first.' };
+      return files.compressFiles(project, paths, archiveName || 'archive.tar.gz');
+    }),
+  );
+
+  handle('files:extract', (_event, payload) =>
+    guard(async () => {
+      const { name, archive, targetDir } = payload || {};
+      const project = projects.get(name);
+      if (project.kind !== 'remote') return { ok: false, error: 'Only an application that runs on a server has remote files.' };
+      if (!archive) return { ok: false, error: 'Pick an archive to extract first.' };
+      return files.extractArchive(project, archive, targetDir || '.');
+    }),
+  );
+
   handle('hosts:add', (_event, name) =>
     guard(async () => {
       const project = projects.describe(name);
@@ -985,6 +1069,16 @@ function register(mainWindow) {
     return { ok: true };
   });
 
+  // The terminal's paste shortcut reads the clipboard here: xterm keeps its
+  // selection outside the DOM, so the browser's own paste never reaches it.
+  handle('clipboard:read', () => {
+    try {
+      return { ok: true, text: String(clipboard.readText() || '').slice(0, 512 * 1024) };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
   // An application that runs on this PC is shared with this machine's own
   // address. Loopback and the virtual switches Docker, WSL, Hyper-V and
   // VirtualBox install answer nobody else on the network, so they sort last and
@@ -1015,6 +1109,21 @@ function register(mainWindow) {
   });
 
   handle('docker:info', () => guard(async () => ({ ok: true, docker: await docker.info() })));
+
+  handle('window:minimizeMaximize', (_event) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'No window.' };
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      return { ok: true };
+    }
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return { ok: true };
+    }
+    mainWindow.minimize();
+    return { ok: true };
+  });
 
   return { send };
 }

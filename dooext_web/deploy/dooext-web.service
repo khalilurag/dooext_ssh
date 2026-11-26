@@ -1,0 +1,28 @@
+[Unit]
+Description=dooext web — Odoo test stacks on this server
+Documentation=file:///opt/dooext-web/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dooextweb
+Group=dooextweb
+WorkingDirectory=/opt/dooext-web
+Environment=DOOEXT_WEB_CONFIG=/etc/dooext-web/config.json
+ExecStart=/usr/bin/node /opt/dooext-web/src/server.js
+Restart=on-failure
+RestartSec=3
+
+# Port 443 without running the whole app as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# The console tab may run sudo, which cannot work with NoNewPrivileges.
+PrivateTmp=true
+# Not ProtectHome: the projects folder may legitimately live under /home.
+ProtectSystem=full
+ReadWritePaths=/opt/dooext-web/data /srv/odoo
+
+[Install]
+WantedBy=multi-user.target

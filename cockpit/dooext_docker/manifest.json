@@ -1,0 +1,16 @@
+{
+    "version": 1,
+    "name": "dooext_docker",
+    "menu": {
+        "docker": {
+            "label": "Docker",
+            "path": "index.html",
+            "order": 120,
+            "keywords": [
+                {
+                    "matches": ["docker", "container", "containers", "image", "volume", "dooext"]
+                }
+            ]
+        }
+    }
+}

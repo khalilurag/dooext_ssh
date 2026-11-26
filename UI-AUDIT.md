@@ -52,12 +52,12 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 
 ## 3. Interaction model
 
-- **Navigation**: one collapsible column — applications, then every server as a row, with the
-  open server's 14 sections indented under it (grouped under five small-caps headings) and its
-  sub-tabs inside the pane. Collapsing the column is remembered (`dooext.sidebar`), section
-  rows hide while the marks stay, and a **breadcrumb header** plus a persistent per-tab
-  toolbar say where you are. `Ctrl+K` opens the command palette over servers, tabs, accounts
-  and actions (arrows/Enter/Esc, live filter).
+- **Navigation**: one collapsible rail — applications, then every server as a row — plus a
+  **section column on the left of the pane** holding the open server's 14 sections grouped
+  under five small-caps headings. Collapsing the rail is remembered (`dooext.sidebar`) and the
+  marks stay; below 1100 px the section column becomes a wrap of rows above the content. A
+  **breadcrumb header** plus a persistent per-tab toolbar say where you are. `Ctrl+K` opens the
+  command palette over servers, tabs, accounts and actions (arrows/Enter/Esc, live filter).
 - **Detail views are drawers** (`panels/drawer.js`): the list stays visible, the drawer is a
   `role="dialog"` with a scrim, focus trap, focus return and Esc/overlay close.
 - **Grid**: sortable headers with `aria-sort`, sticky head, density toggle, kebab menu for
@@ -69,8 +69,9 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 - **Refresh**: `renderRegion()` patches a region and restores focused field, caret and scroll
   positions; the last payload stays visible under an `is-refreshing` veil, and first loads use
   a skeleton rather than a blank pane.
-- **Jobs**: every SSH command emits start/end on `server:job`; the per-tab strip shows the
-  redacted command, status and duration (e.g. `Done ufw status 217 ms`).
+- **Jobs**: every SSH command still emits start/end on `server:job` for logging, but the
+  per-tab strip that drew them is gone — it reprinted the command and then `Done 217 ms`,
+  which read as noise. Busy state shows on the Refresh button and the `is-refreshing` veil.
 - **Health**: a background `server:ping` colours a dot in the sidebar and reports latency
   ("Answers in 409 milliseconds").
 
@@ -79,11 +80,11 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 ## 4. Accessibility
 
 - `aria-live="polite"` toast region plus a separate assertive `role="alert"` region.
-- Skip link to `#main`; landmarks for the two sidebar columns, with the section rows part of
-  the server column.
-- Roving tabindex + arrow-key navigation over the sidebar columns — the open server's rows
-  and its sections are one scope — plus the in-pane sub-tabs and every column edge
-  (`lib/dom.js: wireRovingNav`), with a MutationObserver so re-renders keep one tab stop.
+- Skip link to `#main`; landmarks for the applications column, the server rail and the pane's
+  section column.
+- Roving tabindex + arrow-key navigation over the applications column, the server rail and the
+  section column — one tab stop each — plus every column edge (`lib/dom.js: wireRovingNav`),
+  with a MutationObserver so re-renders keep one tab stop.
 - `aria-describedby` hints on form fields, labels on icon-only controls, `aria-expanded` on
   menus, `aria-current` on the active tab, non-colour status text on every chip.
 - axe-core over the shell (WCAG 2.0 A/AA) runs in `test/a11y.test.js`, alongside the
@@ -117,7 +118,7 @@ handler can be reached from a foreign page or with an argument of the wrong shap
 | `npm run smoke` (real Electron boot, `sandbox: true`) | exit 0, `messages: []`, bridge present, 4 stylesheets |
 | `npm run lint` (ESLint 9 flat config) | 0 errors, 28 warnings (unused vars/dead disable comments) |
 | `npx playwright test e2e/shell.spec.js` | **6/6** — boot, collapse persistence across a reload, clean console, one nav surface and one tab stop, Ctrl+K palette, Settings round trip |
-| `npx playwright test e2e/grid.spec.js` (`DOOEXT_E2E_SERVER_LABEL=odoo.local`) | **2/2** — one nav column with no second surface; a real drag on the account column survives a reload |
+| `npx playwright test e2e/grid.spec.js` (`DOOEXT_E2E_SERVER_LABEL=odoo.local`) | **2/2** — the rail holds servers only and the sections sit in their own column left of the pane; a real drag on the account column survives a reload |
 | Window state + log files on disk | `window-state.json` and JSON-lines `logs/dooext.log` written by real runs |
 | Server-backed Playwright flows | **skipped by design** — need a disposable host (see Deferred) |
 
@@ -158,7 +159,7 @@ signing certificate and update feed).
 ### Live evidence collected on `srv_odoo_local` during the pass
 
 - 34 users / 59 groups / 2 administrators listed; sorting, density, kebab menus and row-click
-  drawers exercised over CDP; the job strip showed `Done ufw status 217 ms`.
+  drawers exercised over CDP.
 - The Users grid initially squeezed its actions column (a flexed `<td>`) and truncated status
   chips; fixed with `.actions-inline`, `display: table-cell` and explicit column widths.
 - Palette opened with 22 rows, filtered and closed on Esc; the drawer kept `#main` visible

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Dooext Odoo</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="style.css">
+    <script src="boot.js"></script>
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <header class="hd">
+        <div>
+            <h1>Odoo applications</h1>
+            <p class="sub" id="summary">Reading the Odoo stacks on this machine…</p>
+        </div>
+        <div class="hd-actions">
+            <button type="button" class="btn primary" id="new-app">New application</button>
+            <button type="button" class="btn" id="refresh">Refresh</button>
+        </div>
+    </header>
+
+    <div class="stats">
+        <div class="stat"><b id="s-apps">–</b><span>applications</span></div>
+        <div class="stat"><b id="s-running">–</b><span>running</span></div>
+        <div class="stat"><b id="s-stopped">–</b><span>stopped</span></div>
+        <div class="stat"><b id="s-db">–</b><span>with a database</span></div>
+    </div>
+
+    <p class="msg" id="msg" hidden></p>
+
+    <section class="cards" id="cards"></section>
+
+    <section class="panel" id="panel" hidden>
+        <header>
+            <h2 id="panel-title">Details</h2>
+            <button type="button" class="btn" id="panel-close">Close</button>
+        </header>
+        <div class="panel-body" id="panel-body"></div>
+    </section>
+</body>
+</html>

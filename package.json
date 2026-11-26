@@ -8,7 +8,7 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "start": "electron .",
+    "start": "electron --disable-http-cache --disable-gpu --user-data-dir=./dooext-dev-profile .",
     "smoke": "node tools/smoke.js",
     "selftest": "electron tools/selftest-main.js",
     "verify-provision": "electron tools/verify-provision.js",

@@ -233,7 +233,7 @@ function shellQuote(value) {
 const jobListeners = new Set();
 const SECRET_COMMAND = /chpasswd|authorized_keys|base64 -d|ssh-(ed25519|rsa|dss)/i;
 
-/** One line, no secrets, short enough for a strip: what the job strip shows. */
+/** One line with secrets replaced, for logs and for matching start against end. */
 function redactCommand(command) {
   const text = String(command == null ? '' : command).replace(/\s+/g, ' ').trim();
   const safe = SECRET_COMMAND.test(text) ? text.replace(/[A-Za-z0-9+/=]{32,}/g, '•••') : text;

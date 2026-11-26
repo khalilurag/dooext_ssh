@@ -2,7 +2,7 @@
  * Numbers and times the way the interface writes them.
  *
  * One place for formatting keeps "639 kB", "1.2 GB" and "4 min ago" identical
- * in a table, a chip and the job strip.
+ * in a table, a chip and a row note.
  */
 
 const UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
