@@ -279,3 +279,5 @@ its own settings file (`%APPDATA%\dooext\config.json`) and its own installer, an
 it only *reads and writes project folders*. The asar patch and backups created
 earlier live in `../devodoo-patch/` if you ever want to restore DevOdoo exactly
 as shipped.
+#   d o o e x t _ s s h  
+ 
